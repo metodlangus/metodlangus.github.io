@@ -4,10 +4,12 @@ document.addEventListener("DOMContentLoaded", function() {
   document.getElementById("archive-placeholder").innerHTML = `<aside class="sidebar-archive">
   <h2>Arhiv</h2>
   <details open>
-    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(108)</span></summary>
+    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(110)</span></summary>
     <details class="month-group">
-      <summary><a href="https://metodlangus.github.io/posts/2026/11/">november 2026</a>&nbsp;<span class="post-count" dir="ltr">(5)</span></summary>
+      <summary><a href="https://metodlangus.github.io/posts/2026/11/">november 2026</a>&nbsp;<span class="post-count" dir="ltr">(7)</span></summary>
       <ul>
+        <li><a href="https://metodlangus.github.io/posts/2026/11/turno-smucanje-po-kaninu/">Turno smučanje po Kaninu</a></li>
+        <li><a href="https://metodlangus.github.io/posts/2026/11/dovska-baba-1892-m/">Dovška Baba (1892 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/11/monte-san-simeone-1505-m/">Monte San Simeone (1505 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/11/poznojesenska-nevihta-pod-krisko-goro/">Poznojesenska nevihta pod Kriško goro</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/11/spanov-vrh-1334-m/">Španov vrh (1334 m)</a></li>
