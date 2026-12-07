@@ -478,6 +478,14 @@ def load_track_stats():
 
     return track_stats
 
+def get_track_stats():
+    global TRACK_STATS
+
+    if TRACK_STATS is None:
+        TRACK_STATS = load_track_stats()
+
+    return TRACK_STATS
+
 def extract_gpx_filenames_from_content(content_html):
     gpx_urls = re.findall(
         r"var\s+gpxURL\d*\s*=\s*.+?\.gpx",
@@ -491,10 +499,7 @@ def extract_gpx_filenames_from_content(content_html):
     ]
 
 def build_track_stat_labels_from_content(content_html):
-    global TRACK_STATS
-
-    if TRACK_STATS is None:
-        TRACK_STATS = load_track_stats()
+    track_stats = get_track_stats()
 
     total_distance_km = 0.0
     total_elevation_gain_m = 0.0
@@ -502,7 +507,7 @@ def build_track_stat_labels_from_content(content_html):
 
     # Use set() so same GPX file is not counted more than once
     for gpx_filename in set(extract_gpx_filenames_from_content(content_html)):
-        stats = TRACK_STATS.get(gpx_filename)
+        stats = track_stats.get(gpx_filename)
 
         if not stats:
             continue
@@ -1617,7 +1622,8 @@ def fetch_and_save_all_posts(entries):
         "sidebar": sidebar_html,
         "header": header_html,
         "footer": footer_html,
-        "back_to_top": back_to_top_html
+        "back_to_top": back_to_top_html,
+        "track_stats": get_track_stats()
     })
 
     local_tz = ZoneInfo("Europe/Ljubljana")
@@ -1944,7 +1950,8 @@ def generate_label_pages(entries, label_posts_raw):
         "sidebar": sidebar_html,
         "header": header_html,
         "footer": footer_html,
-        "back_to_top": back_to_top_html
+        "back_to_top": back_to_top_html,
+        "track_stats": get_track_stats()
     })
 
     # Build lookup dictionary
@@ -3650,10 +3657,10 @@ def safe_run_geotags_map():
 
 COMMIT_AFTER_SECTIONS = {
     1:  "Update blog feeds",
-    18: "Update blog posts",
-    19: "Update list_of_tracks.txt with start coordinates",
-    21: "Update photo data and skip attributes",
-    22: "Update list of extracted_photos_with_gps_data.txt"
+    20: "Update blog posts",
+    2:  "Update list_of_tracks.txt with start coordinates",
+    22: "Update photo data and skip attributes",
+    23: "Update list of extracted_photos_with_gps_data.txt"
 }
 
 # List of patterns running 
@@ -3661,7 +3668,7 @@ PATTERNS = {
     "full_run": "r" * 23,
     "skip_geotag_photos" : "rrrrrrrrrrrrrrrrrrrrrrs",  # skip geotaging photos
     "just_geotag_photos" : "ssssssssssssssssssssssr",  # run just geotaging photos
-    "just_minify_assets" : "ssssssssssssssssrssssss",  # run just minification of assets
+    "just_minify_assets" : "sssssssssssssssssrsssss",  # run just minification of assets
 }
 
 def choose_pattern():
@@ -3860,85 +3867,96 @@ if __name__ == "__main__":
         lambda: subprocess.run([sys.executable, str(PROJECT_ROOT / "get_blogger_feeds.py")], check=True),
         pattern_iter=pattern_iter)
 
-    # 2. Fetch entries and posts
+    # 2. Process tracks before rendering pages that include track stats
+    def _process_tracks():
+        global TRACK_STATS
+        subprocess.run(["python", "generate_track_list.py"], check=True)
+        subprocess.run(["python", "preprocess_gpx.py"], check=True)
+        TRACK_STATS = load_track_stats()
+
+    run_section(2, "Update list_of_tracks.txt + preprocess GPX to GeoJSON",
+        _process_tracks,
+        pattern_iter=pattern_iter)
+
+    # 3. Fetch entries and posts
     def fetch_posts():
         global entries, label_posts_raw
         entries = fetch_all_entries()
         label_posts_raw = fetch_and_save_all_posts(entries)
 
-    run_section(2, "Fetch entries and posts", fetch_posts, pattern_iter=pattern_iter)
+    run_section(3, "Fetch entries and posts", fetch_posts, pattern_iter=pattern_iter)
 
-    # 3. Build archive HTML
-    run_section(3, "Build archive HTML",
+    # 4. Build archive HTML
+    run_section(4, "Build archive HTML",
         lambda: (generate_archive_pages(entries),
             save_archive_as_js(build_archive_sidebar_html(entries), "assets/archive.js")),
         pattern_iter=pattern_iter)
 
-    # 4. Build labels navigation
-    run_section(4, "Build labels navigation",
+    # 5. Build labels navigation
+    run_section(5, "Build labels navigation",
         lambda: save_navigation_as_js(
             generate_labels_sidebar_html(feed_path=BASE_FEED_PATH),
             "assets/navigation.js"),
         pattern_iter=pattern_iter)
 
-    # 5-6 Generate Mattia map
-    run_section(5, "Run geotags map",
+    # 6-7 Generate Mattia map
+    run_section(6, "Run geotags map",
         lambda: safe_run_geotags_map(),
         pattern_iter=pattern_iter)
 
-    run_section(6, "Generate mattia map page",
+    run_section(7, "Generate mattia map page",
         generate_mattia_map_page, pattern_iter=pattern_iter)
 
-    # 7–15 Create blog pages
-    run_section(7, "Generate label pages",
+    # 8–16 Create blog pages
+    run_section(8, "Generate label pages",
         lambda: generate_label_pages(entries, label_posts_raw),
         pattern_iter=pattern_iter)
 
-    run_section(8, "Generate about page",
+    run_section(9, "Generate about page",
         lambda: generate_about_page(current_page="about_page"),
         pattern_iter=pattern_iter)
 
-    run_section(9, "Generate slideshow page",
+    run_section(10, "Generate slideshow page",
         lambda: generate_predvajalnik_page(current_page="slideshow_page"),
         pattern_iter=pattern_iter)
 
-    run_section(10, "Generate gallery page",
+    run_section(11, "Generate gallery page",
         lambda: generate_gallery_page(current_page="gallery_page"),
         pattern_iter=pattern_iter)
 
-    run_section(11, "Generate peak list page",
+    run_section(12, "Generate peak list page",
         generate_peak_list_page, pattern_iter=pattern_iter)
 
-    run_section(12, "Generate big map page",
+    run_section(13, "Generate big map page",
         generate_big_map_page, pattern_iter=pattern_iter)
 
-    run_section(13, "Generate useful links page",
+    run_section(14, "Generate useful links page",
         generate_useful_links_page, pattern_iter=pattern_iter)
 
-    run_section(14, "Generate homepage EN",
+    run_section(15, "Generate homepage EN",
         lambda: generate_home_en_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(15, "Generate homepage SI",
+    run_section(16, "Generate homepage SI",
         lambda: generate_home_si_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(16, "Generate 404 page",
+    run_section(17, "Generate 404 page",
         generate_404_page, pattern_iter=pattern_iter)
 
-    run_section(16.5,"Minify JS/CSS assets",
+    run_section(18, "Minify JS/CSS assets",
         minify_all_assets, pattern_iter=pattern_iter)
 
-    # 16 Generate sitemap
-    run_section(17, "Generate sitemap",
+    # 19 Generate sitemap
+    run_section(19, "Generate sitemap",
         lambda: generate_sitemap_from_folder(
             Path(LOCAL_REPO_PATH),
             exclude_dirs=["plugins", "relive"],
             exclude_files=["mattia-adventures-map.html", "404.html"]),
         pattern_iter=pattern_iter)
 
-    # 17. Submit changed files to IndexNow
-    run_section(18, "Submit changed files to IndexNow",
+    # 20. Submit changed files to IndexNow
+    run_section(20, "Submit changed files to IndexNow",
         lambda: submit_changed_files_to_indexnow(
             Path(LOCAL_REPO_PATH),
             exclude_dirs=["plugins", "relive"],
@@ -3946,21 +3964,13 @@ if __name__ == "__main__":
             index=True),
         pattern_iter=pattern_iter)
 
-    # 18. Update list_of_tracks.txt + preprocess GPX tracks to GeoJSON bundles
-    def _step_19():
-        subprocess.run(["python", "generate_track_list.py"], check=True)
-        subprocess.run(["python", "preprocess_gpx.py"], check=True)
-    run_section(19, "Update list_of_tracks.txt + preprocess GPX to GeoJSON",
-        _step_19,
-        pattern_iter=pattern_iter)
-
-    # 19. Update photos content
-    run_section(20, "Update photos content",
+    # 21. Update photos content
+    run_section(21, "Update photos content",
         lambda: subprocess.run(["node", "get_photos_content.js"], check=True),
         pattern_iter=pattern_iter)
 
-    # 20. Update data-skip attributes
-    run_section(21, "Update data-skip attributes",
+    # 22. Update data-skip attributes
+    run_section(22, "Update data-skip attributes",
         lambda: subprocess.run(["python", "update_data-skip_atributes.py"], check=True),
         pattern_iter=pattern_iter)
     
@@ -3973,7 +3983,7 @@ if __name__ == "__main__":
             print("\a")  # System bell (works on Unix/Linux/macOS)
         input("Please connect your phone and ensure ADB is enabled. Press Enter to continue...")
 
-    # 21. Update extracted_photos_with_gps_data.txt
-    run_section(22, "Update extracted_photos_with_gps_data.txt",
+    # 23. Update extracted_photos_with_gps_data.txt
+    run_section(23, "Update extracted_photos_with_gps_data.txt",
         lambda: subprocess.run(["python", "apped_location_to_photos.py"], check=True),
         pattern_iter=pattern_iter)
