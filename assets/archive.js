@@ -4,7 +4,14 @@ document.addEventListener("DOMContentLoaded", function() {
   document.getElementById("archive-placeholder").innerHTML = `<aside class="sidebar-archive">
   <h2>Arhiv</h2>
   <details open>
-    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(110)</span></summary>
+    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(112)</span></summary>
+    <details class="month-group">
+      <summary><a href="https://metodlangus.github.io/posts/2026/12/">december 2026</a>&nbsp;<span class="post-count" dir="ltr">(2)</span></summary>
+      <ul>
+        <li><a href="https://metodlangus.github.io/posts/2026/12/sentanski-vrh-1635-m/">Šentanski vrh (1635 m)</a></li>
+        <li><a href="https://metodlangus.github.io/posts/2026/12/ladinger-spitz-2079-m/">Ladinger Spitz (2079 m)</a></li>
+      </ul>
+    </details>
     <details class="month-group">
       <summary><a href="https://metodlangus.github.io/posts/2026/11/">november 2026</a>&nbsp;<span class="post-count" dir="ltr">(7)</span></summary>
       <ul>
