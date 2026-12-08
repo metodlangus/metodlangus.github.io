@@ -1,11 +1,409 @@
 // MyPostContainerModule
-const MyPostContainerModule = (function() {
+(function() {
     let postDetails = [];
+    let WindowBaseUrl, isBlogger;
 
     const defaults = {
         WindowBaseUrl: '',
         isBlogger: true
     };
+
+    function initExplorePosts() {
+        const container = document.getElementById('explorePostsContainer');
+        const status = document.getElementById('explorePostsStatus');
+        const feedUrl = container.dataset.feedUrl || `${WindowBaseUrl}/data/explore-posts.json`;
+        const cacheBaseKey = `explore-posts:${window.location.pathname}`;
+        const selectedModeKey = `${cacheBaseKey}:selected-mode`;
+        const cacheDurationMs = 30 * 60 * 1000;
+        const batchSize = 12;
+        const sentinel = document.createElement('div');
+        const sortOptions = Array.from(
+            document.querySelectorAll('input[name="explore-post-order"]')
+        );
+        const sortModes = ['random', 'newest', 'year-cycle'];
+        let sortMode = readSelectedMode();
+        let posts = [];
+        let sourcePosts = null;
+        let nextPostIndex = 0;
+        let isLoading = false;
+        let observer;
+
+        sentinel.className = 'postcards-load-sentinel';
+        sentinel.style.gridColumn = '1 / -1';
+        container.appendChild(sentinel);
+        sortOptions.forEach(option => {
+            option.checked = option.value === sortMode;
+            option.disabled = true;
+            option.addEventListener('change', () => {
+                if (option.checked) {
+                    changeSortMode(option.value);
+                }
+            });
+        });
+
+        function readSelectedMode() {
+            try {
+                const savedMode = sessionStorage.getItem(selectedModeKey);
+                return sortModes.includes(savedMode) ? savedMode : 'random';
+            } catch (error) {
+                console.warn('Could not read the explore posts sort preference:', error);
+                return 'random';
+            }
+        }
+
+        function saveSelectedMode() {
+            try {
+                sessionStorage.setItem(selectedModeKey, sortMode);
+            } catch (error) {
+                console.error('Could not save the explore posts sort preference:', error);
+            }
+        }
+
+        function getCacheKey(mode) {
+            return `${cacheBaseKey}:${mode}`;
+        }
+
+        function setStatus(message) {
+            status.replaceChildren();
+            status.textContent = message;
+        }
+
+        function readCachedState(mode = sortMode) {
+            let savedState;
+            const cacheKey = getCacheKey(mode);
+            try {
+                const serializedState = sessionStorage.getItem(cacheKey);
+                if (!serializedState) {
+                    return null;
+                }
+                savedState = JSON.parse(serializedState);
+            } catch (error) {
+                console.warn('Could not read the explore posts cache:', error);
+                return null;
+            }
+
+            const isValid = savedState &&
+                Array.isArray(savedState.posts) &&
+                savedState.posts.every(post =>
+                    post &&
+                    typeof post.postId === 'string' &&
+                    typeof post.title === 'string' &&
+                    typeof post.url === 'string'
+                ) &&
+                Number.isInteger(savedState.loadedCount) &&
+                savedState.loadedCount >= 0 &&
+                Number.isFinite(savedState.scrollY) &&
+                Number.isFinite(savedState.expiresAt) &&
+                savedState.expiresAt > Date.now();
+
+            if (!isValid) {
+                try {
+                    sessionStorage.removeItem(cacheKey);
+                } catch (error) {
+                    console.warn('Could not clear the invalid explore posts cache:', error);
+                }
+                return null;
+            }
+
+            return savedState;
+        }
+
+        function saveCachedState(mode = sortMode) {
+            if (!posts.length) {
+                return;
+            }
+
+            try {
+                sessionStorage.setItem(getCacheKey(mode), JSON.stringify({
+                    posts,
+                    loadedCount: nextPostIndex,
+                    scrollY: window.scrollY,
+                    expiresAt: Date.now() + cacheDurationMs
+                }));
+            } catch (error) {
+                console.error('Could not save the explore posts cache:', error);
+            }
+        }
+
+        function createPostCard(post) {
+            const entry = document.createElement('div');
+            entry.className = 'photo-entry';
+
+            const article = document.createElement('article');
+            article.className = 'my-post-outer-container';
+
+            const postContainer = document.createElement('div');
+            postContainer.className = 'post';
+
+            if (post.labelSix) {
+                const tagContainer = document.createElement('div');
+                tagContainer.className = 'my-tag-container';
+
+                const labelSix = document.createElement('a');
+                labelSix.className = 'my-labels label-six';
+                labelSix.href = post.labelSixUrl;
+                labelSix.textContent = post.labelSix;
+                tagContainer.appendChild(labelSix);
+                postContainer.appendChild(tagContainer);
+            }
+
+            const postLink = document.createElement('a');
+            postLink.className = 'my-post-link';
+            postLink.href = post.url;
+            postLink.setAttribute('aria-label', post.title);
+
+            const titleContainer = document.createElement('div');
+            titleContainer.className = 'my-title-container';
+
+            if (post.labelOne) {
+                const labelOne = document.createElement('span');
+                labelOne.className = 'my-labels';
+                labelOne.textContent = post.labelOne;
+                titleContainer.appendChild(labelOne);
+            }
+
+            const title = document.createElement('h2');
+            title.className = 'my-title';
+            title.textContent = post.title;
+            titleContainer.appendChild(title);
+            postLink.appendChild(titleContainer);
+            postContainer.appendChild(postLink);
+
+            const metadataContainer = document.createElement('div');
+            metadataContainer.className = 'my-meta-data';
+            const authorDate = document.createElement('div');
+            authorDate.className = 'author-date';
+            const publishedDate = new Date(post.published);
+            authorDate.textContent = `Dne ${publishedDate.toLocaleDateString('sl-SI', {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric'
+            })}`;
+            metadataContainer.appendChild(authorDate);
+            postContainer.appendChild(metadataContainer);
+
+            const thumbnailContainer = document.createElement('div');
+            thumbnailContainer.className = 'my-thumbnail';
+            thumbnailContainer.id = `post-snippet-${post.postId}`;
+
+            const thumbnail = document.createElement('div');
+            thumbnail.className = 'my-snippet-thumbnail';
+
+            const image = document.createElement('img');
+            image.src = post.thumbnail;
+            image.alt = `Thumbnail image for post: ${post.title}`;
+            image.loading = 'lazy';
+            image.decoding = 'async';
+            thumbnail.appendChild(image);
+            thumbnailContainer.appendChild(thumbnail);
+            postContainer.appendChild(thumbnailContainer);
+
+            article.appendChild(postContainer);
+            entry.appendChild(article);
+            return entry;
+        }
+
+        function loadPosts(count) {
+            if (isLoading || nextPostIndex >= posts.length) {
+                return;
+            }
+
+            isLoading = true;
+            const endIndex = Math.min(nextPostIndex + count, posts.length);
+            const fragment = document.createDocumentFragment();
+
+            while (nextPostIndex < endIndex) {
+                fragment.appendChild(createPostCard(posts[nextPostIndex]));
+                nextPostIndex += 1;
+            }
+
+            container.insertBefore(fragment, sentinel);
+            isLoading = false;
+            saveCachedState();
+
+            if (nextPostIndex >= posts.length) {
+                observer?.disconnect();
+                window.removeEventListener('scroll', checkSentinelPosition);
+                sentinel.style.display = 'none';
+                setStatus('Pregledali ste vse objave.');
+            } else {
+                sentinel.style.display = '';
+                setStatus('');
+            }
+        }
+
+        function loadNextBatch() {
+            loadPosts(batchSize);
+        }
+
+        function checkSentinelPosition() {
+            if (sentinel.getBoundingClientRect().top <= window.innerHeight + 800) {
+                loadNextBatch();
+            }
+        }
+
+        function shuffle(items) {
+            for (let index = items.length - 1; index > 0; index -= 1) {
+                const swapIndex = Math.floor(Math.random() * (index + 1));
+                [items[index], items[swapIndex]] = [items[swapIndex], items[index]];
+            }
+        }
+
+        function getPublishedTimestamp(post) {
+            const timestamp = Date.parse(post.published);
+            return Number.isFinite(timestamp) ? timestamp : 0;
+        }
+
+        function getMonthDayPosition(dateString) {
+            const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateString);
+            const date = match
+                ? new Date(Date.UTC(2000, Number(match[2]) - 1, Number(match[3])))
+                : new Date(dateString);
+
+            if (Number.isNaN(date.getTime())) {
+                return 0;
+            }
+
+            return Math.floor(Date.UTC(2000, date.getUTCMonth(), date.getUTCDate()) / 86400000);
+        }
+
+        function orderPosts(items, mode) {
+            const orderedPosts = items.slice();
+
+            if (mode === 'random') {
+                shuffle(orderedPosts);
+            } else if (mode === 'newest') {
+                orderedPosts.sort((first, second) =>
+                    getPublishedTimestamp(second) - getPublishedTimestamp(first)
+                );
+            } else {
+                const today = new Date();
+                const todayPosition = Math.floor(
+                    Date.UTC(2000, today.getMonth(), today.getDate()) / 86400000
+                );
+                orderedPosts.sort((first, second) => {
+                    const firstDistance = (todayPosition - getMonthDayPosition(first.published) + 366) % 366;
+                    const secondDistance = (todayPosition - getMonthDayPosition(second.published) + 366) % 366;
+                    return firstDistance - secondDistance ||
+                        getPublishedTimestamp(second) - getPublishedTimestamp(first);
+                });
+            }
+
+            return orderedPosts;
+        }
+
+        function restoreCachedState(cachedState) {
+            posts = cachedState.posts;
+            const restoredCount = Math.min(cachedState.loadedCount, posts.length);
+            if (restoredCount) {
+                loadPosts(restoredCount);
+                window.scrollTo(0, cachedState.scrollY);
+                saveCachedState();
+            } else {
+                loadNextBatch();
+            }
+        }
+
+        function observeNextBatch() {
+            if (nextPostIndex >= posts.length) {
+                return;
+            }
+
+            if ('IntersectionObserver' in window) {
+                observer = new IntersectionObserver(entries => {
+                    if (entries.some(entry => entry.isIntersecting)) {
+                        loadNextBatch();
+                    }
+                }, { rootMargin: '800px 0px' });
+                observer.observe(sentinel);
+            } else {
+                window.addEventListener('scroll', checkSentinelPosition, { passive: true });
+                checkSentinelPosition();
+            }
+        }
+
+        function changeSortMode(newMode) {
+            if (!sortModes.includes(newMode) || newMode === sortMode || !sourcePosts) {
+                return;
+            }
+
+            sortMode = newMode;
+            saveSelectedMode();
+            observer?.disconnect();
+            observer = undefined;
+            window.removeEventListener('scroll', checkSentinelPosition);
+            container.replaceChildren(sentinel);
+            sentinel.style.display = '';
+            nextPostIndex = 0;
+            isLoading = false;
+
+            const cachedState = readCachedState();
+            if (cachedState) {
+                setStatus('Obnavljanje objav ...');
+                restoreCachedState(cachedState);
+            } else {
+                setStatus('Razvrščanje objav ...');
+                posts = orderPosts(sourcePosts, sortMode);
+                window.scrollTo(0, 0);
+                loadNextBatch();
+            }
+
+            observeNextBatch();
+        }
+
+        async function fetchPosts() {
+            const cachedState = readCachedState();
+            setStatus(cachedState ? 'Obnavljanje objav ...' : 'Nalaganje objav ...');
+            try {
+                if (cachedState) {
+                    sourcePosts = cachedState.posts;
+                    posts = cachedState.posts;
+                } else {
+                    const response = await fetch(feedUrl);
+                    if (!response.ok) {
+                        throw new Error(`Failed to load ${feedUrl}: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    if (!Array.isArray(data.posts)) {
+                        throw new Error('Explore posts feed has an invalid format');
+                    }
+                    sourcePosts = data.posts;
+                    posts = orderPosts(sourcePosts, sortMode);
+                }
+
+                if (!posts.length) {
+                    sentinel.style.display = 'none';
+                    setStatus('Ni objav za prikaz.');
+                    return;
+                }
+
+                sortOptions.forEach(option => {
+                    option.disabled = false;
+                });
+
+                if (cachedState) {
+                    restoreCachedState(cachedState);
+                } else {
+                    loadNextBatch();
+                }
+
+                observeNextBatch();
+            } catch (error) {
+                console.error('Explore posts error:', error);
+                setStatus('Objav trenutno ni mogoče naložiti. ');
+                const retryButton = document.createElement('button');
+                retryButton.type = 'button';
+                retryButton.textContent = 'Poskusi znova';
+                retryButton.addEventListener('click', fetchPosts, { once: true });
+                status.appendChild(retryButton);
+            }
+        }
+
+        window.addEventListener('pagehide', () => saveCachedState());
+        fetchPosts();
+    }
 
     function extractAndInsertPosts() {
         document.querySelectorAll('script').forEach(script => {
@@ -260,11 +658,14 @@ const MyPostContainerModule = (function() {
         WindowBaseUrl = settings.WindowBaseUrl;
         isBlogger = settings.isBlogger;
 
-        // Start extracting and inserting posts
-        extractAndInsertPosts();
+        if (document.getElementById('explorePostsContainer')) {
+            initExplorePosts();
+        } else {
+            extractAndInsertPosts();
+        }
     }
 
     // Expose the init function
     window.MyPostContainerModule = { init };
 
-})(window);
+})();

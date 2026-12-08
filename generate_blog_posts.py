@@ -1144,6 +1144,7 @@ def generate_sidebar_html(picture_settings, map_settings, current_page):
             <h2>Strani</h2>
             <ul>
               <li><a href="{BASE_SITE_URL}">Dnevnik</a></li>
+              <li><a href="{BASE_SITE_URL}/raziskovanje-objav/">Raziskovanje objav</a></li>
               <li><a href="javascript:getRandomPost()">Naključna objava</a></li>
               <li><a href="{BASE_SITE_URL}/predvajalnik-fotografij/">Predvajalnik naključnih fotografij</a></li>
               <li><a href="{BASE_SITE_URL}/galerija-fotografij/">Galerija fotografij</a></li>
@@ -2532,6 +2533,148 @@ def generate_about_page(current_page):
 
     save_build_cache(cache)
 
+def generate_explore_posts_page(entries):
+    cache = load_build_cache()
+    output_dir = OUTPUT_DIR / "raziskovanje-objav"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "index.html"
+    feed_path = OUTPUT_DIR / "data" / "explore-posts.json"
+
+    posts = []
+    for index, entry in enumerate(entries):
+        full_id = entry.get("id", {}).get("$t", "")
+        match = re.search(r'post-(\d+)$', full_id)
+        if not match:
+            print(f"Warning: Post at index {index} missing valid 'postId'; skipping explore card")
+            continue
+
+        alternate_link = next(
+            (link.get("href") for link in entry.get("link", [])
+             if link.get("rel") == "alternate" and link.get("href")),
+            None
+        )
+        if not alternate_link:
+            print(f"Warning: Post {match.group(1)} has no alternate link; skipping explore card")
+            continue
+
+        parsed_link = urlparse(alternate_link)
+        if parsed_link.path.endswith("/index.html"):
+            parsed_link = parsed_link._replace(path=parsed_link.path[:-10])
+
+        categories = [category.get("term", "") for category in entry.get("category", [])]
+        label_one = next((remove_first_prefix(term) for term in categories if term.startswith("1. ")), "")
+        label_six = next((remove_first_prefix(term) for term in categories if term.startswith("6. ")), "")
+        thumbnail = entry.get("media$thumbnail", {}).get("url", NO_IMAGE)
+
+        posts.append({
+            "postId": match.group(1),
+            "title": entry.get("title", {}).get("$t", f"untitled-{index}"),
+            "published": entry.get("published", {}).get("$t", ""),
+            "url": override_domain(urlunparse(parsed_link), BASE_SITE_URL),
+            "thumbnail": thumbnail.replace("/s72-c", "/s600-rw"),
+            "labelOne": label_one,
+            "labelOneUrl": f"{BASE_SITE_URL}/search/labels/{slugify(label_one)}/" if label_one else "",
+            "labelSix": label_six,
+            "labelSixUrl": f"{BASE_SITE_URL}/search/labels/{slugify(label_six)}/" if label_six else ""
+        })
+
+    feed_content = json.dumps({"posts": posts}, ensure_ascii=False, separators=(",", ":"))
+
+    sidebar_html = generate_sidebar_html(
+        picture_settings=False,
+        map_settings=False,
+        current_page="explore-posts"
+    )
+    header_html = generate_header_html()
+    searchbox_html = generate_searchbox_html()
+    footer_html = generate_footer_html()
+    back_to_top_html = generate_back_to_top_html()
+
+    page_description = "Brskajte po dogodivščinah na svoj način – po dnevu v letu, naključno ali pa kronološko."
+    schema_jsonld = f"""<script type="application/ld+json">
+  {{
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    "name": "Raziskovanje objav",
+    "url": "{BASE_SITE_URL}/raziskovanje-objav/",
+    "description": "{page_description}",
+    "inLanguage": "sl",
+    "isPartOf": {{
+      "@type": "WebSite",
+      "name": "{BLOG_TITLE}",
+      "url": "{BASE_SITE_URL}/"
+    }}
+  }}
+  </script>"""
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="google-site-verification" content="{SITE_VERIFICATION}" />
+  <meta name="description" content="{page_description}" />
+  <meta name="author" content="{BLOG_AUTHOR}" />
+  <meta property="og:title" content="Raziskovanje objav | {BLOG_TITLE}" />
+  <meta property="og:description" content="{page_description}" />
+  <meta property="og:image" content="{DEFAULT_OG_IMAGE}" />
+  <meta property="og:url" content="{BASE_SITE_URL}/raziskovanje-objav/" />
+  <meta property="og:type" content="website" />
+  <title>Raziskovanje objav | {BLOG_TITLE}</title>
+  <link rel="canonical" href="{BASE_SITE_URL}/raziskovanje-objav/" />
+  <link rel="alternate" href="{BASE_SITE_URL}/raziskovanje-objav/" hreflang="sl" />
+  <link rel="alternate" href="{BASE_SITE_URL}" hreflang="x-default" />
+  {schema_jsonld}
+  <link rel="icon" href="{BASE_SITE_URL}/photos/favicon.ico" type="image/x-icon">
+  <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@300;700&family=Open+Sans&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/Main.css">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScript.css">
+</head>
+<body>
+  <div class="page-wrapper">
+    <header class="top-header">{header_html}</header>
+    <div class="main-layout">
+      {sidebar_html}
+      <div class="content-wrapper">
+        {searchbox_html}
+        <h1>Raziskovanje objav</h1>
+        <fieldset class="post-order-controls">
+          <legend>Vrstni red objav</legend>
+          <label><input type="radio" name="explore-post-order" value="year-cycle" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="random"> Naključno</label>
+          <label><input type="radio" name="explore-post-order" value="newest"> Od novejših do starejših</label>
+        </fieldset>
+        <p id="explorePostsStatus" role="status" aria-live="polite">Nalaganje objav ...</p>
+        <div id="explorePostsContainer" class="blog-posts hfeed container"
+          data-feed-url="{BASE_SITE_URL}/data/explore-posts.json"></div>
+      </div>
+    </div>
+  </div>
+  {back_to_top_html}
+  {footer_html}
+  {TRANSLATE_HEAD}
+  <script src="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScriptModule.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/SiteConfig.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/Main.js" defer></script>
+</body>
+</html>"""
+
+    key = "static/explore_posts"
+    new_hash = compute_hash({"html": html_content, "feed": feed_content})
+    if should_rebuild(cache, key, new_hash):
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write(html_content)
+        with open(feed_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(feed_content)
+        print(f"Generated explore posts page: {output_path}")
+        print(f"Generated explore posts feed: {feed_path}")
+        cache[key] = new_hash
+    else:
+        print("Skipped explore posts page")
+
+    save_build_cache(cache)
+
+
 def generate_predvajalnik_page(current_page):
     cache = load_build_cache()
     output_dir = OUTPUT_DIR / "predvajalnik-fotografij"
@@ -3657,18 +3800,18 @@ def safe_run_geotags_map():
 
 COMMIT_AFTER_SECTIONS = {
     1:  "Update blog feeds",
-    20: "Update blog posts",
+    21: "Update blog posts",
     2:  "Update list_of_tracks.txt with start coordinates",
-    22: "Update photo data and skip attributes",
-    23: "Update list of extracted_photos_with_gps_data.txt"
+    23: "Update photo data and skip attributes",
+    24: "Update list of extracted_photos_with_gps_data.txt"
 }
 
 # List of patterns running 
 PATTERNS = {
-    "full_run": "r" * 23,
-    "skip_geotag_photos" : "rrrrrrrrrrrrrrrrrrrrrrs",  # skip geotaging photos
-    "just_geotag_photos" : "ssssssssssssssssssssssr",  # run just geotaging photos
-    "just_minify_assets" : "sssssssssssssssssrsssss",  # run just minification of assets
+    "full_run": "r" * 24,
+    "skip_geotag_photos" : "rrrrrrrrrrrrrrrrrrrrrrrs",  # skip geotaging photos
+    "just_geotag_photos" : "sssssssssssssssssssssssr",  # run just geotaging photos
+    "just_minify_assets" : "ssssssssssssssssssrsssss",  # run just minification of assets
 }
 
 def choose_pattern():
@@ -3924,39 +4067,43 @@ if __name__ == "__main__":
         lambda: generate_gallery_page(current_page="gallery_page"),
         pattern_iter=pattern_iter)
 
-    run_section(12, "Generate peak list page",
+    run_section(12, "Generate explore posts page",
+        lambda: generate_explore_posts_page(entries),
+        pattern_iter=pattern_iter)
+
+    run_section(13, "Generate peak list page",
         generate_peak_list_page, pattern_iter=pattern_iter)
 
-    run_section(13, "Generate big map page",
+    run_section(14, "Generate big map page",
         generate_big_map_page, pattern_iter=pattern_iter)
 
-    run_section(14, "Generate useful links page",
+    run_section(15, "Generate useful links page",
         generate_useful_links_page, pattern_iter=pattern_iter)
 
-    run_section(15, "Generate homepage EN",
+    run_section(16, "Generate homepage EN",
         lambda: generate_home_en_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(16, "Generate homepage SI",
+    run_section(17, "Generate homepage SI",
         lambda: generate_home_si_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(17, "Generate 404 page",
+    run_section(18, "Generate 404 page",
         generate_404_page, pattern_iter=pattern_iter)
 
-    run_section(18, "Minify JS/CSS assets",
+    run_section(19, "Minify JS/CSS assets",
         minify_all_assets, pattern_iter=pattern_iter)
 
-    # 19 Generate sitemap
-    run_section(19, "Generate sitemap",
+    # 20 Generate sitemap
+    run_section(20, "Generate sitemap",
         lambda: generate_sitemap_from_folder(
             Path(LOCAL_REPO_PATH),
             exclude_dirs=["plugins", "relive"],
             exclude_files=["mattia-adventures-map.html", "404.html"]),
         pattern_iter=pattern_iter)
 
-    # 20. Submit changed files to IndexNow
-    run_section(20, "Submit changed files to IndexNow",
+    # 21. Submit changed files to IndexNow
+    run_section(21, "Submit changed files to IndexNow",
         lambda: submit_changed_files_to_indexnow(
             Path(LOCAL_REPO_PATH),
             exclude_dirs=["plugins", "relive"],
@@ -3964,13 +4111,13 @@ if __name__ == "__main__":
             index=True),
         pattern_iter=pattern_iter)
 
-    # 21. Update photos content
-    run_section(21, "Update photos content",
+    # 22. Update photos content
+    run_section(22, "Update photos content",
         lambda: subprocess.run(["node", "get_photos_content.js"], check=True),
         pattern_iter=pattern_iter)
 
-    # 22. Update data-skip attributes
-    run_section(22, "Update data-skip attributes",
+    # 23. Update data-skip attributes
+    run_section(23, "Update data-skip attributes",
         lambda: subprocess.run(["python", "update_data-skip_atributes.py"], check=True),
         pattern_iter=pattern_iter)
     
@@ -3983,7 +4130,7 @@ if __name__ == "__main__":
             print("\a")  # System bell (works on Unix/Linux/macOS)
         input("Please connect your phone and ensure ADB is enabled. Press Enter to continue...")
 
-    # 23. Update extracted_photos_with_gps_data.txt
-    run_section(23, "Update extracted_photos_with_gps_data.txt",
+    # 24. Update extracted_photos_with_gps_data.txt
+    run_section(24, "Update extracted_photos_with_gps_data.txt",
         lambda: subprocess.run(["python", "apped_location_to_photos.py"], check=True),
         pattern_iter=pattern_iter)

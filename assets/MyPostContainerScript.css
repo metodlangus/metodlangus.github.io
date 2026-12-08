@@ -236,3 +236,23 @@ h2.my-title {
   transform: translateY(-2px) scaleX(2);
   margin-right: 1px;
 }
+
+.post-order-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+
+.post-order-controls legend {
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.post-order-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
