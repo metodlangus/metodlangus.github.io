@@ -17,10 +17,11 @@ import subprocess
 import hashlib
 import time
 import sys
+import argparse
 try:
     import winsound
-except:
-    pass
+except ImportError:
+    winsound = None
 
 ##### Commit message: #####
 # Update blog posts
@@ -31,21 +32,21 @@ LOCAL_HOST_URL = f"http://127.0.0.1:5502"
 LOCAL_REPO_PATH  = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = Path(LOCAL_REPO_PATH)
 
-TRACK_LIST_FILE   = PROJECT_ROOT / "list_of_tracks.txt"
+TRACK_LIST_FILE   = PROJECT_ROOT / "list_of_relive_tracks.txt"
 
-# Nastavitve - Change this one line when switching local <-> GitHub Pages
-BASE_SITE_URL = f"https://{GITHUB_REPO_NAME}"
-BASE_BLOG_URL = f"https://{GITHUB_REPO_NAME}/relive"
+# Site URLs may be overridden with --base-url or BASE_SITE_URL.
+BASE_SITE_URL = (os.getenv("BASE_SITE_URL") or f"https://{GITHUB_REPO_NAME}").rstrip("/")
+BASE_BLOG_URL = f"{BASE_SITE_URL}/relive"
 DEBUG_NUM_ENTRIES = None  # Set to None to process all entries
-# BASE_SITE_URL = f"{LOCAL_HOST_URL}/{GITHUB_REPO_NAME}"
-# BASE_BLOG_URL = f"{LOCAL_HOST_URL}/{GITHUB_REPO_NAME}/relive"
 # DEBUG_NUM_ENTRIES = 5
+ASSETS = "assets"
+NON_INTERACTIVE = False
 
 TRACK_STATS = None
 
 BLOG_AUTHOR = "Metod Langus"
 BLOG_TITLE = "Gorski užitki"
-SITE_VERIFICATION = "4bTHS88XDAVpieH98J47AZPNSkKkTj0yHn97H5On5SU"
+SITE_VERIFICATION = os.getenv("SITE_VERIFICATION") or "4bTHS88XDAVpieH98J47AZPNSkKkTj0yHn97H5On5SU"
 
 # Constants
 entries_per_page = 12 # Set pagination on home and label pages
@@ -62,17 +63,17 @@ BLOG_TITLE_SVG = """<svg class='logo-svg' height='67' version='1.0' viewBox='0 0
           </g>
         </svg>"""
 
-OUTPUT_DIR = Path.cwd() / "relive"
+OUTPUT_DIR = PROJECT_ROOT / "relive"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-SITEMAP_FILE = "sitemap.xml"
-LASTMOD_DB = Path(".build/lastmod.json")
+SITEMAP_FILE = PROJECT_ROOT / "sitemap.xml"
+LASTMOD_DB = PROJECT_ROOT / ".build" / "lastmod.json"
 BASE_FEED_PATH = f"{LOCAL_REPO_PATH }/data/all-relive-posts.json"
-REMOTE_DB_URL = f"{BASE_BLOG_URL}/.build/lastmod.json"
+REMOTE_DB_URL = f"{BASE_SITE_URL}/.build/lastmod.json"
 
 # Indexnow settings
 INDEXNOW_ENDPOINT = "https://www.bing.com/indexnow"
-KEY = "96686b98e4974b89a7268c29fa7756a8"
-KEY_LOCATION = f"{BASE_BLOG_URL}/{KEY}.txt"
+KEY = os.getenv("INDEXNOW_KEY") or "96686b98e4974b89a7268c29fa7756a8"
+KEY_LOCATION = f"{BASE_SITE_URL}/{KEY}.txt"
 
 def load_lastmod_db():
     if LASTMOD_DB.exists():
@@ -83,13 +84,15 @@ def load_lastmod_db():
 def save_lastmod_db(db):
     LASTMOD_DB.parent.mkdir(parents=True, exist_ok=True)
     with open(LASTMOD_DB, "w", encoding="utf-8") as f:
-        json.dump(db, f, indent=2, ensure_ascii=False)  
+        json.dump(db, f, indent=2, ensure_ascii=False, sort_keys=True)
 
 def compute_md5(file_path: Path) -> str:
+    """Hash HTML consistently across Windows and Unix line endings."""
     h = hashlib.md5()
     with open(file_path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
+        content = f.read()
+    content = content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    h.update(content)
     return h.hexdigest()
 
 def override_domain(url, base_site_url):
@@ -330,6 +333,14 @@ def load_track_stats():
 
     return track_stats
 
+def get_track_stats():
+    global TRACK_STATS
+
+    if TRACK_STATS is None:
+        TRACK_STATS = load_track_stats()
+
+    return TRACK_STATS
+
 def extract_gpx_filenames_from_content(content_html):
     gpx_urls = re.findall(
         r"var\s+gpxURL\d*\s*=\s*.+?\.gpx",
@@ -343,10 +354,7 @@ def extract_gpx_filenames_from_content(content_html):
     ]
 
 def build_track_stat_labels_from_content(content_html):
-    global TRACK_STATS
-
-    if TRACK_STATS is None:
-        TRACK_STATS = load_track_stats()
+    track_stats = get_track_stats()
 
     total_distance_km = 0.0
     total_elevation_gain_m = 0.0
@@ -354,7 +362,7 @@ def build_track_stat_labels_from_content(content_html):
 
     # Use set() so same GPX file is not counted more than once
     for gpx_filename in set(extract_gpx_filenames_from_content(content_html)):
-        stats = TRACK_STATS.get(gpx_filename)
+        stats = track_stats.get(gpx_filename)
 
         if not stats:
             continue
@@ -410,11 +418,14 @@ def render_post_html(entry, index, entries_per_page, slugify_func, post_id):
     alternate_link = override_domain(urlunparse(parsed._replace(path=path)), BASE_SITE_URL)
     categories = entry.get("category", [])
 
-    label_one = next((c["term"].replace("1. ", "") for c in categories if c["term"].startswith("1. ")), "")
+    label_ones = [c["term"].replace("1. ", "") for c in categories if c["term"].startswith("1. ")]
     label_six = next((c["term"].replace("6. ", "") for c in categories if c["term"].startswith("6. ")), "")
 
-    label_one_link = f"{BASE_BLOG_URL}/search/labels/{slugify_func(label_one)}/" if label_one else ""
     label_six_link = f"{BASE_BLOG_URL}/search/labels/{slugify_func(label_six)}/" if label_six else ""
+    label_one_html = "".join(
+        f'<a href="{BASE_BLOG_URL}/search/labels/{slugify_func(label_one)}/" class="my-labels">{label_one}</a>'
+        for label_one in label_ones
+    )
 
     page_number = 1 if entries_per_page == 0 else (index // entries_per_page + 1)
     hidden_class = "" if page_number == 1 else " visually-hidden"
@@ -456,6 +467,20 @@ def render_post_html(entry, index, entries_per_page, slugify_func, post_id):
     # Fallback alt text content
     alt_text = description
 
+    if thumbnail and page_number == 1:
+        thumbnail_html = (
+            f'<img src="{thumbnail.replace("/s72-c", "/s600-rw")}" '
+            f'alt="{alt_text}" loading="lazy">'
+        )
+    elif thumbnail:
+        thumbnail_html = (
+            f'<img data-src="{thumbnail.replace("/s72-c", "/s600-rw")}" '
+            f'src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E" '
+            f'alt="{alt_text}" loading="lazy">'
+        )
+    else:
+        thumbnail_html = ""
+
     # --- Render HTML ---
     return f"""
           <div class="photo-entry{hidden_class}" data-page="{page_number}">
@@ -465,7 +490,7 @@ def render_post_html(entry, index, entries_per_page, slugify_func, post_id):
                 {'<div class="my-tag-container"><a href="' + label_six_link + '" class="my-labels label-six">' + label_six + '</a></div>' if label_six else ""}
                 <a href="{alternate_link}" class="my-post-link" aria-label="{title}">
                   <div class="my-title-container">
-                    {'<a href="' + label_one_link + '" class="my-labels">' + label_one + '</a>' if label_one else ""}
+                    {label_one_html}
                     <h2 class="my-title">{title}</h2>
                   </div>
                 </a>
@@ -474,9 +499,7 @@ def render_post_html(entry, index, entries_per_page, slugify_func, post_id):
                 </div>
                 <div class="my-thumbnail" id="post-snippet-{post_id}">
                   <div class="my-snippet-thumbnail">
-                    {'<img src="' + thumbnail.replace('/s72-c', '/s600-rw') + '" alt="' + alt_text + '" loading="lazy">' if thumbnail else ""}
-                    if page_number == 1 else
-                    {'<img data-src="' + thumbnail.replace('/s72-c', '/s600-rw') + '" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E" alt="' + alt_text + '" loading="lazy">' if thumbnail else ""}
+                    {thumbnail_html}
                   </div>
                 </div>
                 <a href="{alternate_link}" aria-label="{title}"></a>
@@ -994,6 +1017,7 @@ def generate_sidebar_html(picture_settings, map_settings, current_page):
             <h2>Strani</h2>
             <ul>
               <li><a href="{BASE_BLOG_URL}">Dnevnik</a></li>
+              <li><a href="{BASE_BLOG_URL}/raziskovanje-objav/">Raziskovanje objav</a></li>
               <li><a href="{BASE_BLOG_URL}/predvajalnik-fotografij/">Predvajalnik naključnih fotografij</a></li>
               <li><a href="{BASE_BLOG_URL}/galerija-fotografij/">Galerija fotografij</a></li>
               <li><a href="{BASE_BLOG_URL}/seznam-vrhov/">Seznam vrhov</a></li>
@@ -1221,6 +1245,7 @@ def generate_sitemap_from_folder(folder_path: Path, exclude_dirs=None, exclude_f
     """
     Generate sitemap.xml by scanning all .html files in folder_path,
     excluding directories in exclude_dirs and files in exclude_files.
+    URLs use the same ordering as generate_blog_posts.py.
     """
     if exclude_dirs is None:
         exclude_dirs = []
@@ -1232,7 +1257,43 @@ def generate_sitemap_from_folder(folder_path: Path, exclude_dirs=None, exclude_f
 
     urlset = Element("urlset", {"xmlns": "http://www.sitemaps.org/schemas/sitemap/0.9"})
 
-    for html_file in folder_path.rglob("*.html"):
+    def sitemap_sort_key(path: Path):
+        relative_path = path.relative_to(folder_path).as_posix().lower()
+        original_relative_path = path.relative_to(folder_path)
+        parts = Path(relative_path).parts
+
+        if relative_path == "index.html":
+            return (0, 0, 0, 0, "", original_relative_path)
+
+        if len(parts) == 2 and parts[1] == "index.html":
+            return (1, 0, 0, 0, relative_path, original_relative_path)
+
+        if parts and parts[0] == "posts":
+            if len(parts) == 3 and parts[2] == "index.html":
+                year = int(parts[1]) if parts[1].isdigit() else 0
+                return (2, year, 0, 0, "", original_relative_path)
+
+            if len(parts) == 4 and parts[3] == "index.html":
+                year = int(parts[1]) if parts[1].isdigit() else 0
+                month = int(parts[2]) if parts[2].isdigit() else 0
+                return (3, year, month, 0, "", original_relative_path)
+
+            if len(parts) >= 4:
+                year = int(parts[1]) if parts[1].isdigit() else 0
+                month = int(parts[2]) if parts[2].isdigit() else 0
+                return (4, year, month, parts[-1], original_relative_path)
+
+        if parts and parts[0] == "search":
+            return (5, relative_path, original_relative_path)
+
+        return (6, relative_path, original_relative_path)
+
+    html_files = sorted(
+        folder_path.rglob("*.html"),
+        key=sitemap_sort_key
+    )
+
+    for html_file in html_files:
         relative_path = html_file.relative_to(folder_path).as_posix()
 
         # Skip excluded directories
@@ -1320,10 +1381,12 @@ def submit_changed_files_to_indexnow(folder_path: Path,
     try:
         r = requests.get(REMOTE_DB_URL, timeout=10)
         r.raise_for_status()
-        remote_db = r.json() or {}
-    except Exception:
-        print("WARNING: Could not load remote lastmod DB.")
-        remote_db = {}
+        remote_db = r.json()
+        if not isinstance(remote_db, dict) or not remote_db:
+            raise ValueError("Remote lastmod database is empty or invalid")
+    except (requests.RequestException, ValueError) as exc:
+        print(f"ERROR: Could not load remote lastmod DB ({exc}); skipping IndexNow and preserving local metadata.")
+        return
 
     new_lastmod_db = {}
     changed_urls = []
@@ -2235,6 +2298,141 @@ def generate_about_page(current_page):
         f.write(html_content)
 
     print(f"Generated about page: {output_path}")
+
+def generate_explore_posts_page(entries):
+    output_dir = OUTPUT_DIR / "raziskovanje-objav"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "index.html"
+    feed_path = OUTPUT_DIR / "data" / "explore-posts.json"
+    feed_path.parent.mkdir(parents=True, exist_ok=True)
+
+    posts = []
+    for index, entry in enumerate(entries):
+        full_id = entry.get("id", {}).get("$t", "")
+        match = re.search(r"post-(\d+)$", full_id)
+        if not match:
+            print(f"Warning: Post at index {index} missing valid 'postId'; skipping explore card")
+            continue
+
+        alternate_link = next(
+            (link.get("href") for link in entry.get("link", [])
+             if link.get("rel") == "alternate" and link.get("href")),
+            None
+        )
+        if not alternate_link:
+            print(f"Warning: Post {match.group(1)} has no alternate link; skipping explore card")
+            continue
+
+        parsed_link = urlparse(alternate_link)
+        if parsed_link.path.endswith("/index.html"):
+            parsed_link = parsed_link._replace(path=parsed_link.path[:-10])
+
+        categories = [category.get("term", "") for category in entry.get("category", [])]
+        label_one = next((remove_first_prefix(term) for term in categories if term.startswith("1. ")), "")
+        label_six = next((remove_first_prefix(term) for term in categories if term.startswith("6. ")), "")
+        thumbnail = entry.get("media$thumbnail", {}).get("url", NO_IMAGE)
+
+        posts.append({
+            "postId": match.group(1),
+            "title": entry.get("title", {}).get("$t", f"untitled-{index}"),
+            "published": entry.get("published", {}).get("$t", ""),
+            "url": override_domain(urlunparse(parsed_link), BASE_SITE_URL),
+            "thumbnail": thumbnail.replace("/s72-c", "/s600-rw"),
+            "labelOne": label_one,
+            "labelOneUrl": f"{BASE_BLOG_URL}/search/labels/{slugify(label_one)}/" if label_one else "",
+            "labelSix": label_six,
+            "labelSixUrl": f"{BASE_BLOG_URL}/search/labels/{slugify(label_six)}/" if label_six else ""
+        })
+
+    feed_content = json.dumps({"posts": posts}, ensure_ascii=False, separators=(",", ":"))
+    with feed_path.open("w", encoding="utf-8", newline="\n") as feed_file:
+        feed_file.write(feed_content)
+
+    sidebar_html = generate_sidebar_html(
+        picture_settings=False,
+        map_settings=False,
+        current_page="explore-posts"
+    )
+    header_html = generate_header_html()
+    searchbox_html = generate_searchbox_html()
+    footer_html = generate_footer_html()
+    back_to_top_html = generate_back_to_top_html()
+
+    page_description = "Brskajte po dogodivščinah na svoj način – po dnevu v letu, naključno ali pa kronološko."
+    page_url = f"{BASE_BLOG_URL}/raziskovanje-objav/"
+    schema_jsonld = f"""<script type="application/ld+json">
+  {{
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    "name": "Raziskovanje objav",
+    "url": "{page_url}",
+    "description": "{page_description}",
+    "inLanguage": "sl",
+    "isPartOf": {{
+      "@type": "WebSite",
+      "name": "{BLOG_TITLE}",
+      "url": "{BASE_BLOG_URL}/"
+    }}
+  }}
+  </script>"""
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="google-site-verification" content="{SITE_VERIFICATION}" />
+  <meta name="description" content="{page_description}" />
+  <meta name="author" content="{BLOG_AUTHOR}" />
+  <meta property="og:title" content="Raziskovanje objav | {BLOG_TITLE}" />
+  <meta property="og:description" content="{page_description}" />
+  <meta property="og:image" content="{DEFAULT_OG_IMAGE}" />
+  <meta property="og:url" content="{page_url}" />
+  <meta property="og:type" content="website" />
+  <title>Raziskovanje objav | {BLOG_TITLE}</title>
+  <link rel="canonical" href="{page_url}" />
+  <link rel="alternate" href="{page_url}" hreflang="sl" />
+  <link rel="alternate" href="{BASE_SITE_URL}" hreflang="x-default" />
+  {schema_jsonld}
+  <script>window.BLOG_CONTEXT = {{isRelive: true}};</script>
+  <link rel="icon" href="{BASE_SITE_URL}/photos/favicon.ico" type="image/x-icon">
+  <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@300;700&family=Open+Sans&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/Main.css">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScript.css">
+</head>
+<body>
+  <div class="page-wrapper">
+    <header class="top-header">{header_html}</header>
+    <div class="main-layout">
+      {sidebar_html}
+      <div class="content-wrapper">
+        {searchbox_html}
+        <h1>Raziskovanje objav</h1>
+        <fieldset class="post-order-controls">
+          <legend>Vrstni red objav</legend>
+          <label><input type="radio" name="explore-post-order" value="year-cycle" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="random"> Naključno</label>
+          <label><input type="radio" name="explore-post-order" value="newest"> Od novejših do starejših</label>
+        </fieldset>
+        <p id="explorePostsStatus" role="status" aria-live="polite">Nalaganje objav ...</p>
+        <div id="explorePostsContainer" class="blog-posts hfeed container"
+          data-feed-url="{BASE_BLOG_URL}/data/explore-posts.json"></div>
+      </div>
+    </div>
+  </div>
+  {back_to_top_html}
+  {footer_html}
+  <script src="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScriptModule.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/SiteConfig.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/Main.js" defer></script>
+</body>
+</html>"""
+
+    with output_path.open("w", encoding="utf-8", newline="\n") as html_file:
+        html_file.write(html_content)
+
+    print(f"Generated explore posts page: {output_path}")
+    print(f"Generated explore posts feed: {feed_path}")
 
 
 def generate_predvajalnik_page(current_page):
@@ -3266,18 +3464,18 @@ def generate_404_page():
 
 COMMIT_AFTER_SECTIONS = {
     1:  "Update blog feeds",
-    18: "Update blog posts",
-    19: "Update list_of_tracks.txt with start coordinates",
-    21: "Update photo data and skip attributes",
-    22: "Update list of extracted_photos_with_gps_data.txt"
+    2:  "Update list_of_relive_tracks.txt",
+    3:  "Update relive blog posts",
+    22: "Update relive photo data and skip attributes",
+    23: "Update list of extracted_relive_photos_with_gps_data.txt"
 }
 
 # List of patterns running 
 PATTERNS = {
-    "full_run": "r" * 22,
-    "skip_geotag_photos" : "rrrrrrrrrrrrrrrrrrrrrs",  # skip geotaging photos
-    "just_geotag_photos" : "sssssssssssssssssssssr",  # run just geotaging photos
-    "skip_indexing_and_geotag_photos" : "rrrrrrrrrrrrrrrsssrrrs",  # skip indexing and geotaging photos
+    "full_run": "r" * 23,
+    "skip_geotag_photos": "r" * 22 + "s",
+    "just_geotag_photos": "s" * 22 + "r",
+    "skip_indexing_and_geotag_photos": "r" * 19 + "s" + "r" * 2 + "s",
 }
 
 def choose_pattern():
@@ -3303,22 +3501,23 @@ def git_has_changes():
     result = subprocess.run(
         ["git", "status", "--porcelain"],
         capture_output=True,
-        text=True
+        text=True,
+        cwd=PROJECT_ROOT
     )
     return bool(result.stdout.strip())
 
 def git_commit(default_message):
+    if NON_INTERACTIVE:
+        print("Non-interactive mode: skipping commit (deferred to workflow).")
+        return
+
     if not git_has_changes():
         print("No changes to commit.")
         return
 
     print(f"\nGit changes detected.")
     print(f"Proposed commit message:\n  {default_message}")
-    # Play default system beep
-    try:
-        winsound.Beep(1000, 500)  # Frequency 1000Hz, Duration 500ms
-    except:
-        pass
+    play_system_beep()
     choice = input("[c]ommit / [e]dit message / [s]kip? ").strip().lower()
 
     if choice == "s":
@@ -3328,9 +3527,39 @@ def git_commit(default_message):
     if choice == "e":
         default_message = input("Enter commit message: ").strip()
 
-    subprocess.run(["git", "add", "-A"], check=True)
-    subprocess.run(["git", "commit", "-m", default_message], check=True)
+    subprocess.run(["git", "add", "-A"], check=True, cwd=PROJECT_ROOT)
+    subprocess.run(["git", "commit", "-m", default_message], check=True, cwd=PROJECT_ROOT)
     print("Committed successfully.")
+
+def play_system_beep():
+    if winsound is not None:
+        winsound.Beep(1000, 500)
+    else:
+        print("\a", end="", flush=True)
+
+def configure_site_urls(simulation=False, base_url=None):
+    global BASE_SITE_URL, BASE_BLOG_URL, REMOTE_DB_URL, KEY_LOCATION
+
+    if base_url:
+        BASE_SITE_URL = base_url.rstrip("/")
+    elif simulation:
+        if os.environ.get("CODESPACES", "").lower() == "true":
+            codespace_name = os.environ.get("CODESPACE_NAME")
+            forwarding_domain = os.environ.get(
+                "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN",
+                "app.github.dev"
+            )
+            if not codespace_name:
+                raise ValueError("CODESPACE_NAME is required for Codespaces simulation")
+            BASE_SITE_URL = f"https://{codespace_name}-5502.{forwarding_domain}"
+        else:
+            BASE_SITE_URL = f"{LOCAL_HOST_URL}/{GITHUB_REPO_NAME}"
+    else:
+        BASE_SITE_URL = (os.getenv("BASE_SITE_URL") or f"https://{GITHUB_REPO_NAME}").rstrip("/")
+
+    BASE_BLOG_URL = f"{BASE_SITE_URL}/relive"
+    REMOTE_DB_URL = f"{BASE_SITE_URL}/.build/lastmod.json"
+    KEY_LOCATION = f"{BASE_SITE_URL}/{KEY}.txt"
 
 def run_section(
     section_no,
@@ -3357,12 +3586,16 @@ def run_section(
         choice = None
 
     if choice not in ("r", "s", "q"):
-        while True:
-            choice = input(
-                f"\nSection {section_no}: {section_name} [r]un / [s]kip / [q]uit? "
-            ).strip().lower()
-            if choice in ("r", "s", "q"):
-                break
+        if NON_INTERACTIVE:
+            print(f"Non-interactive mode: no pattern choice for section {section_no}; skipping.")
+            choice = "s"
+        else:
+            while True:
+                choice = input(
+                    f"\nSection {section_no}: {section_name} [r]un / [s]kip / [q]uit? "
+                ).strip().lower()
+                if choice in ("r", "s", "q"):
+                    break
 
     if choice == "q":
         print("Quitting...")
@@ -3384,127 +3617,193 @@ def run_section(
 if __name__ == "__main__":
     # 0.1 Update relive base file: relive_data.txt
 
-    pattern_iter = choose_pattern()
+    arg_parser = argparse.ArgumentParser(description="Generate relive blog posts")
+    arg_parser.add_argument(
+        "--pattern",
+        choices=list(PATTERNS),
+        help=f"Select a run pattern: {', '.join(PATTERNS)}"
+    )
+    arg_parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Run without prompts; defer commits to the workflow"
+    )
+    arg_parser.add_argument(
+        "--simulation",
+        action="store_true",
+        help="Use a local or Codespaces preview URL and unminified assets"
+    )
+    arg_parser.add_argument(
+        "--base-url",
+        help="Override the site root URL (for example, a local preview URL)"
+    )
+    args = arg_parser.parse_args()
 
-    # Play default system beep
-    try:
-        winsound.Beep(1000, 500)  # Frequency 1000Hz, Duration 500ms
-    except:
-        pass
-    input("Make sure relive base is updated. Press Enter to continue...")
+    NON_INTERACTIVE = args.non_interactive
+    os.chdir(PROJECT_ROOT)
+    configure_site_urls(simulation=args.simulation, base_url=args.base_url)
+
+    if args.simulation:
+        print(f"Simulation mode: using {BASE_SITE_URL}")
+
+    if args.non_interactive:
+        print("Running in non-interactive mode")
+
+    if args.pattern:
+        print(f"Selected pattern: {args.pattern} -> {PATTERNS[args.pattern]}")
+        pattern_iter = iter(PATTERNS[args.pattern])
+    elif args.non_interactive:
+        pattern_name = "skip_geotag_photos"
+        print(f"Non-interactive mode: using default pattern '{pattern_name}'")
+        pattern_iter = iter(PATTERNS[pattern_name])
+    else:
+        pattern_iter = choose_pattern()
+
+    if not NON_INTERACTIVE:
+        play_system_beep()
+        input("Make sure relive base is updated. Press Enter to continue...")
 
     # 1. Create feeds
     run_section(1, "Create feeds",
-        lambda: subprocess.run(["python", "get_relive_feeds.py"], check=True),
+        lambda: subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "get_relive_feeds.py")],
+            check=True,
+            cwd=PROJECT_ROOT
+        ),
         pattern_iter=pattern_iter)
 
-    # 2. Fetch entries and posts
+    # 2. Refresh relive track statistics before generating pages.
+    def _process_relive_tracks():
+        global TRACK_STATS
+        subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "generate_relive_track_list.py")],
+            check=True,
+            cwd=PROJECT_ROOT
+        )
+        TRACK_STATS = load_track_stats()
+
+    run_section(2, "Update list_of_relive_tracks.txt",
+        _process_relive_tracks,
+        pattern_iter=pattern_iter)
+
+    # 3. Fetch entries and posts
     def fetch_posts():
         global entries, label_posts_raw
         entries = fetch_all_entries()
         label_posts_raw = fetch_and_save_all_posts(entries)
 
-    run_section(2, "Fetch entries and posts", fetch_posts, pattern_iter=pattern_iter)
+    run_section(3, "Fetch entries and posts", fetch_posts, pattern_iter=pattern_iter)
 
-    # 3. Build archive HTML
-    run_section(3, "Build archive HTML",
+    # 4. Build archive HTML
+    run_section(4, "Build archive HTML",
         lambda: (generate_archive_pages(entries),
             save_archive_as_js(build_archive_sidebar_html(entries), "assets/archive.js")),
         pattern_iter=pattern_iter)
 
-    # 4. Build labels navigation
-    run_section(4, "Build labels navigation",
+    # 5. Build labels navigation
+    run_section(5, "Build labels navigation",
         lambda: save_navigation_as_js(
             generate_labels_sidebar_html(feed_path=BASE_FEED_PATH),
             "assets/navigation.js"),
         pattern_iter=pattern_iter)
 
-    # 5-6 Generate Mattia map
-    run_section(5, "Run geotags map",
-        lambda: subprocess.run(["python", "geotags_map.py"], check=True),
+    # 6-7 Generate Mattia map
+    run_section(6, "Run geotags map",
+        lambda: subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "geotags_map.py")],
+            check=True,
+            cwd=PROJECT_ROOT
+        ),
         pattern_iter=pattern_iter)
 
-    run_section(6, "Generate mattia map page",
+    run_section(7, "Generate mattia map page",
         generate_mattia_map_page, pattern_iter=pattern_iter)
 
-    # 7–15 Create blog pages
-    run_section(7, "Generate label pages",
+    # 8–18 Generate relive pages
+    run_section(8, "Generate label pages",
         lambda: generate_label_pages(entries, label_posts_raw),
         pattern_iter=pattern_iter)
 
-    run_section(8, "Generate about page",
+    run_section(9, "Generate about page",
         lambda: generate_about_page(current_page="about_page"),
         pattern_iter=pattern_iter)
 
-    run_section(9, "Generate slideshow page",
+    run_section(10, "Generate slideshow page",
         lambda: generate_predvajalnik_page(current_page="slideshow_page"),
         pattern_iter=pattern_iter)
 
-    run_section(10, "Generate gallery page",
+    run_section(11, "Generate gallery page",
         lambda: generate_gallery_page(current_page="gallery_page"),
         pattern_iter=pattern_iter)
 
-    run_section(11, "Generate peak list page",
+    run_section(12, "Generate explore posts page",
+        lambda: generate_explore_posts_page(entries),
+        pattern_iter=pattern_iter)
+
+    run_section(13, "Generate peak list page",
         generate_peak_list_page, pattern_iter=pattern_iter)
 
-    run_section(12, "Generate big map page",
+    run_section(14, "Generate big map page",
         generate_big_map_page, pattern_iter=pattern_iter)
 
-    run_section(13, "Generate useful links page",
+    run_section(15, "Generate useful links page",
         generate_useful_links_page, pattern_iter=pattern_iter)
 
-    run_section(14, "Generate homepage EN",
+    run_section(16, "Generate homepage EN",
         lambda: generate_home_en_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(15, "Generate homepage SI",
+    run_section(17, "Generate homepage SI",
         lambda: generate_home_si_page(generate_homepage_html(entries)),
         pattern_iter=pattern_iter)
 
-    run_section(16, "Generate 404 page",
+    run_section(18, "Generate 404 page",
         generate_404_page, pattern_iter=pattern_iter)
 
-    # 16 Generate sitemap
-    run_section(17, "Generate sitemap",
+    # 19 Generate sitemap
+    run_section(19, "Generate sitemap",
         lambda: generate_sitemap_from_folder(
-            Path(LOCAL_REPO_PATH),
+            PROJECT_ROOT,
             exclude_dirs=["plugins", "relive"],
             exclude_files=["mattia-adventures-map.html", "404.html"]),
         pattern_iter=pattern_iter)
 
-    # 17. Submit changed files to IndexNow
-    run_section(18, "Submit changed files to IndexNow",
+    # 20. Submit changed files to IndexNow
+    run_section(20, "Submit changed files to IndexNow",
         lambda: submit_changed_files_to_indexnow(
-            Path(LOCAL_REPO_PATH),
+            PROJECT_ROOT,
             exclude_dirs=["plugins", "relive"],
             exclude_files=["mattia-adventures-map.html", "404.html"],
             index=True),
         pattern_iter=pattern_iter)
 
-    # 18. Update list_of_relive_tracks.txt
-    run_section(19, "Update list_of_relive_tracks.txt",
-        lambda: subprocess.run(["python", "generate_relive_track_list.py"], check=True),
+    # 21. Update relive photos content
+    run_section(21, "Update relive photos content",
+        lambda: subprocess.run(
+            ["node", str(PROJECT_ROOT / "get_relive_photos_content.js")],
+            check=True,
+            cwd=PROJECT_ROOT
+        ),
         pattern_iter=pattern_iter)
 
-    # 19. Update relive photos content
-    run_section(20, "Update relive photos content",
-        lambda: subprocess.run(["node", "get_relive_photos_content.js"], check=True),
-        pattern_iter=pattern_iter)
-
-    # 20. Update relive data-skip attributes
-    run_section(21, "Update relive data-skip attributes",
-        lambda: subprocess.run(["python", "update_relive_data-skip_atributes.py"], check=True),
+    # 22. Update relive data-skip attributes
+    run_section(22, "Update relive data-skip attributes",
+        lambda: subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "update_relive_data-skip_atributes.py")],
+            check=True,
+            cwd=PROJECT_ROOT
+        ),
         pattern_iter=pattern_iter)
     
-    # Prompt user to connect phone before continuing
-    # Play default system beep
-    try:
-        winsound.Beep(1000, 500)  # Frequency 1000Hz, Duration 500ms
-    except:
-        pass
-    input("Please connect your phone and ensure ADB is enabled. Press Enter to continue...")
+    if not NON_INTERACTIVE:
+        play_system_beep()
+        input("Please connect your phone and ensure ADB is enabled. Press Enter to continue...")
 
-    # 21. Update extracted_relive_photos_with_gps_data.txt
-    run_section(22, "Update extracted_relive_photos_with_gps_data.txt",
-        lambda: subprocess.run(["python", "appned_relive_location_to_photos.py"], check=True),
+    # 23. Update extracted_relive_photos_with_gps_data.txt
+    run_section(23, "Update extracted_relive_photos_with_gps_data.txt",
+        lambda: subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "appned_relive_location_to_photos.py")],
+            check=True,
+            cwd=PROJECT_ROOT
+        ),
         pattern_iter=pattern_iter)
