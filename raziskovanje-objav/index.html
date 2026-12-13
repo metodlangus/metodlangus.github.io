@@ -36,6 +36,7 @@
   <link rel="stylesheet" href="https://metodlangus.github.io/assets_min/MyPostContainerScript.css">
 </head>
 <body>
+  <div data-auth-required-content hidden>
   <div class="page-wrapper">
     <header class="top-header">
     <a class='logo-svg' href="https://metodlangus.github.io" aria-label="Gorski užitki – domov">
@@ -109,7 +110,8 @@
         <h1>Raziskovanje objav</h1>
         <fieldset class="post-order-controls">
           <legend>Vrstni red objav</legend>
-          <label><input type="radio" name="explore-post-order" value="year-cycle" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="year-cycle-past" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="year-cycle-future"> Letni krog, od današnjega dne naprej</label>
           <label><input type="radio" name="explore-post-order" value="random"> Naključno</label>
           <label><input type="radio" name="explore-post-order" value="newest"> Od novejših do starejših</label>
         </fieldset>
@@ -145,6 +147,18 @@
     </p>
     <p>© 2026 Metod Langus. Vse pravice pridržane.</p>
   </footer>
+  </div>
+  <div id="authOverlay" class="page-auth-overlay" style="display:flex;"
+    role="dialog" aria-modal="true" aria-labelledby="pageAuthTitle">
+    <div class="auth-box">
+      <h2 id="pageAuthTitle">Za raziskovanje objav je potrebna prijava</h2>
+      <p>Za raziskovanje objav se prosimo prijavite z eno od spodnjih možnosti:</p>
+      <button id="googleLoginBtn" type="button">Prijava z Google</button>
+      <button id="githubLoginBtn" type="button">Prijava z GitHub</button>
+    </div>
+  </div>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js" defer></script>
   <script>
     window.googleTranslateElementInit = function() {
       new google.translate.TranslateElement({
