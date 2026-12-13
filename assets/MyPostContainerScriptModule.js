@@ -20,7 +20,7 @@
         const sortOptions = Array.from(
             document.querySelectorAll('input[name="explore-post-order"]')
         );
-        const sortModes = ['random', 'newest', 'year-cycle'];
+        const sortModes = ['random', 'newest', 'year-cycle-past', 'year-cycle-future'];
         let sortMode = readSelectedMode();
         let posts = [];
         let sourcePosts = null;
@@ -44,6 +44,9 @@
         function readSelectedMode() {
             try {
                 const savedMode = sessionStorage.getItem(selectedModeKey);
+                if (savedMode === 'year-cycle') {
+                    return 'year-cycle-past';
+                }
                 return sortModes.includes(savedMode) ? savedMode : 'random';
             } catch (error) {
                 console.warn('Could not read the explore posts sort preference:', error);
@@ -283,8 +286,14 @@
                     Date.UTC(2000, today.getMonth(), today.getDate()) / 86400000
                 );
                 orderedPosts.sort((first, second) => {
-                    const firstDistance = (todayPosition - getMonthDayPosition(first.published) + 366) % 366;
-                    const secondDistance = (todayPosition - getMonthDayPosition(second.published) + 366) % 366;
+                    const firstPostPosition = getMonthDayPosition(first.published);
+                    const secondPostPosition = getMonthDayPosition(second.published);
+                    const firstDistance = mode === 'year-cycle-future'
+                        ? (firstPostPosition - todayPosition + 366) % 366
+                        : (todayPosition - firstPostPosition + 366) % 366;
+                    const secondDistance = mode === 'year-cycle-future'
+                        ? (secondPostPosition - todayPosition + 366) % 366
+                        : (todayPosition - secondPostPosition + 366) % 366;
                     return firstDistance - secondDistance ||
                         getPublishedTimestamp(second) - getPublishedTimestamp(first);
                 });

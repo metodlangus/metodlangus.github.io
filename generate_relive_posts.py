@@ -2411,7 +2411,8 @@ def generate_explore_posts_page(entries):
         <h1>Raziskovanje objav</h1>
         <fieldset class="post-order-controls">
           <legend>Vrstni red objav</legend>
-          <label><input type="radio" name="explore-post-order" value="year-cycle" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="year-cycle-past" checked> Letni krog, od današnjega dne nazaj</label>
+          <label><input type="radio" name="explore-post-order" value="year-cycle-future"> Letni krog, od današnjega dne naprej</label>
           <label><input type="radio" name="explore-post-order" value="random"> Naključno</label>
           <label><input type="radio" name="explore-post-order" value="newest"> Od novejših do starejših</label>
         </fieldset>
