@@ -159,10 +159,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Post Container
     runIfDefined(window.MyPostContainerModule, () => {
-        MyPostContainerModule.init({
-            WindowBaseUrl: WindowBaseUrl,
-            isRelive: isRelive
-        });
+        const initializePostContainer = () => {
+            MyPostContainerModule.init({
+                WindowBaseUrl: WindowBaseUrl,
+                isRelive: isRelive
+            });
+        };
+
+        if (document.querySelector('[data-auth-required-content]')) {
+            let initialized = false;
+            if (typeof window.onAuthStateChanged === 'function') {
+                window.onAuthStateChanged(user => {
+                    if (!initialized && hasPrivilegedAccess(user)) {
+                        initialized = true;
+                        initializePostContainer();
+                    }
+                });
+            } else {
+                console.error('Firebase authentication is unavailable; explore posts were not initialized.');
+            }
+        } else {
+            initializePostContainer();
+        }
     });
 
     // Gallery
@@ -238,6 +256,19 @@ document.addEventListener('DOMContentLoaded', () => {
     // For static overlay in HTML (MemoryMap page)
     const staticOverlay = document.getElementById('authOverlay');
     if (staticOverlay) attachAuthOverlayListeners(staticOverlay);
+
+    const authRequiredContent = document.querySelector('[data-auth-required-content]');
+    if (authRequiredContent && staticOverlay) {
+        if (typeof window.onAuthStateChanged !== 'function') {
+            console.error('Firebase authentication is unavailable; protected content remains hidden.');
+        } else {
+            window.onAuthStateChanged(user => {
+                const hasAccess = hasPrivilegedAccess(user);
+                authRequiredContent.hidden = !hasAccess;
+                staticOverlay.style.display = hasAccess ? 'none' : 'flex';
+            });
+        }
+    }
 
 });
 

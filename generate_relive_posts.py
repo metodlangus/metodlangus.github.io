@@ -2401,6 +2401,7 @@ def generate_explore_posts_page(entries):
   <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScript.css">
 </head>
 <body>
+  <div data-auth-required-content hidden>
   <div class="page-wrapper">
     <header class="top-header">{header_html}</header>
     <div class="main-layout">
@@ -2422,6 +2423,18 @@ def generate_explore_posts_page(entries):
   </div>
   {back_to_top_html}
   {footer_html}
+  </div>
+  <div id="authOverlay" class="page-auth-overlay" style="display:flex;"
+    role="dialog" aria-modal="true" aria-labelledby="pageAuthTitle">
+    <div class="auth-box">
+      <h2 id="pageAuthTitle">Za raziskovanje objav je potrebna prijava</h2>
+      <p>Za raziskovanje objav se prosimo prijavite z eno od spodnjih možnosti:</p>
+      <button id="googleLoginBtn" type="button">Prijava z Google</button>
+      <button id="githubLoginBtn" type="button">Prijava z GitHub</button>
+    </div>
+  </div>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js" defer></script>
   <script src="{BASE_SITE_URL}/{ASSETS}/MyPostContainerScriptModule.js" defer></script>
   <script src="{BASE_SITE_URL}/{ASSETS}/SiteConfig.js" defer></script>
   <script src="{BASE_SITE_URL}/{ASSETS}/Main.js" defer></script>

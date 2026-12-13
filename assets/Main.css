@@ -1078,6 +1078,14 @@ body.welcome-modal-open {
   box-sizing: border-box;
 }
 
+.page-auth-overlay {
+  position: fixed !important;
+  inset: 0;
+  z-index: 10000 !important;
+  padding: 20px !important;
+  background: #0009;
+}
+
 /* The white box in the center */
 .auth-box {
   position: relative;
