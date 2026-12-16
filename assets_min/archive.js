@@ -1,10 +1,11 @@
 document.addEventListener("DOMContentLoaded",function(){document.getElementById("archive-placeholder").innerHTML=`<aside class="sidebar-archive">
   <h2>Arhiv</h2>
   <details open>
-    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(113)</span></summary>
+    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(114)</span></summary>
     <details class="month-group">
-      <summary><a href="https://metodlangus.github.io/posts/2026/12/">december 2026</a>&nbsp;<span class="post-count" dir="ltr">(3)</span></summary>
+      <summary><a href="https://metodlangus.github.io/posts/2026/12/">december 2026</a>&nbsp;<span class="post-count" dir="ltr">(4)</span></summary>
       <ul>
+        <li><a href="https://metodlangus.github.io/posts/2026/12/popoldanski-skok-na-storzic-2132-m/">Popoldanski skok na Storžič (2132 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/begunjscica-2060-m-srednji-vrh-1796-m/">Begunjščica (2060 m), Srednji vrh (1796 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/sentanski-vrh-1635-m/">Šentanski vrh (1635 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/ladinger-spitz-2079-m/">Ladinger Spitz (2079 m)</a></li>
