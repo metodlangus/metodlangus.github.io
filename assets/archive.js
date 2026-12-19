@@ -59,7 +59,7 @@ document.addEventListener("DOMContentLoaded", function() {
         <li><a href="https://metodlangus.github.io/posts/2026/09/via-ferrata-les-mines-du-grand-clot/">Via Ferrata Les Mines du Grand Clôt</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/09/via-ferrata-la-cascade-de-la-pisse/">Via Ferrata La Cascade de la Pisse</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/09/lac-du-chambon/">Lac du Chambon</a></li>
-        <li><a href="https://metodlangus.github.io/posts/2026/09/le-neron-1928-m/">Le Neron (1928 m)</a></li>
+        <li><a href="https://metodlangus.github.io/posts/2026/09/le-neron-1298-m/">Le Néron (1298 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/09/la-bastille-trdnjava-nad-grenoblom/">La Bastille – trdnjava nad Grenoblom</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/09/via-ferrata-les-plates-de-la-daille/">Via Ferrata Les Plates de la Daille</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/09/aiguille-de-la-grande-sassiere-3747-m/">Aiguille de la Grande Sassière (3747 m)</a></li>
