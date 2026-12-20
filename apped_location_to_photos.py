@@ -124,13 +124,14 @@ def extract_exif_data(file_path):
 def load_existing_entries(output_file, saved_without_location):
     """
     Load existing entries from the output file into a dictionary of image names and their corresponding links,
-    excluding entries with "No location" so they can be rechecked.
+    excluding entries without GPS data so they can be rechecked.
     """
     existing_entries = {}
     existing_no_location = set()
     if not os.path.exists(output_file):
         return existing_entries, existing_no_location, saved_without_location
 
+    no_location_statuses = ("No location", "No EXIF data")
     with open(output_file, 'r', encoding="utf-8") as f:
         for line in f:
             # Extract the image name, link, and check if the image already has GPS data
@@ -139,9 +140,10 @@ def load_existing_entries(output_file, saved_without_location):
                 image_name = parts[0].split()[0].strip()  # Extract just the image name
                 image_link = parts[1].replace("Link:", "").strip()  # Extract the image link
                 # Only add entries with valid GPS data
-                if "No location" not in line:
+                has_no_location = any(status in line for status in no_location_statuses)
+                if not has_no_location:
                     existing_entries[image_name] = image_link
-                if "No location" in line:
+                if has_no_location:
                     existing_no_location.add(image_name)
                     saved_without_location += 1
     return existing_entries, existing_no_location, saved_without_location
@@ -149,7 +151,7 @@ def load_existing_entries(output_file, saved_without_location):
 def process_images(list_of_photos_file, images_folder, output_file, saved_without_location):
     """
     Process each image name, check if it exists in the folder, and extract GPS coordinates and the current UTC time.
-    If a previously "No location" image now has a location, update the output file.
+    If a previously unlocated image now has a location, update the output file.
     """
     # Load existing entries from the output file
     existing_entries, existing_no_location, saved_without_location = load_existing_entries(output_file, saved_without_location)
@@ -285,7 +287,7 @@ def process_images(list_of_photos_file, images_folder, output_file, saved_withou
                 else:
                     photos_without_location += 1
                     if image_name in existing_no_location:
-                        # Photo already in database with "No location", keep timestamp, do not update
+                        # Photo still lacks GPS data; keep the existing timestamp.
                         continue
                     print(f"No GPS data found for {image_name}. Writing 'No location' with the same timestamp.")
                     updated_entries[image_name] = {
@@ -300,7 +302,7 @@ def process_images(list_of_photos_file, images_folder, output_file, saved_withou
             else:
                 photos_without_location += 1
                 if image_name in existing_no_location:
-                    # Photo already in database with "No location", keep timestamp, do not update
+                    # Photo already lacks GPS data; keep its timestamp.
                     continue
                 print(f"No EXIF data found for {image_name}. Writing 'No EXIF data' with the same timestamp.")
                 updated_entries[image_name] = {
