@@ -1956,6 +1956,7 @@
             slideshows[index] = {
                 startIndex: 1, maxResults: 25,
                 imageBuffer: [], shuffledImages: [],
+                tripInlineContent: new Map(),
                 currentBatchIndex: 0, activeSlide: 0,
                 hideTimeout: null, slideshowTimeout: null,
                 clickCount: -1, slideshowSpeed: 3000, qualityValue: 7,
@@ -2412,9 +2413,13 @@
     }
 
     function getPostImageBlockMarkup(image) {
+        return getPostImageBlockElement(image).outerHTML;
+    }
+
+    function getPostImageBlockElement(image) {
         const bloggerBlock=image.closest('table.tr-caption-container, .separator');
-        if (bloggerBlock&&bloggerBlock.querySelectorAll('img').length===1) return bloggerBlock.outerHTML;
-        return image.closest('a')?.outerHTML||image.outerHTML;
+        if (bloggerBlock&&bloggerBlock.querySelectorAll('img').length===1&&!bloggerBlock.querySelector('p')) return bloggerBlock;
+        return image.closest('a')||image;
     }
 
     function prepareTripInlineImageBlock(imageBlock) {
@@ -2434,6 +2439,7 @@
         const captions=getCaptions(htmlDoc);
         const containerWidth=slideshowContainer[index].offsetWidth; const containerHeight=slideshowContainer[index].offsetHeight;
         const containerSize=Math.max(containerWidth,containerHeight);
+        const selectedImages=new Map();
         for (let i=1; i<images.length; i++) {
             const PhotosRange=localStorage.getItem('photosSliderValue')||initPhotos;
             let dataSkip=images[i].getAttribute('data-skip');
@@ -2448,10 +2454,65 @@
                 if (sourcePostId) {
                     imageData.postId=sourcePostId;
                     imageData.imageBlock=getPostImageBlockMarkup(images[i]);
+                    selectedImages.set(images[i],imageData);
                 }
                 slideshows[index].imageBuffer.push(imageData);
             }
         }
+
+        if (!sourcePostId) return;
+
+        const inlineElements=[];
+        htmlDoc.body.querySelectorAll('p').forEach(paragraph=>{
+            const paragraphText=paragraph.textContent.replace(/\s+/g,' ').trim();
+            if (!paragraphText||paragraphText==='Nazaj na:') return;
+
+            const paragraphClone=paragraph.cloneNode(true);
+            const paragraphImages=[...paragraph.querySelectorAll('img')];
+            const clonedImages=[...paragraphClone.querySelectorAll('img')];
+            const imageItems=[];
+            paragraphImages.forEach((image,imageIndex)=>{
+                const imageData=selectedImages.get(image);
+                const clonedImage=clonedImages[imageIndex];
+                if (!imageData) {
+                    const link=clonedImage.closest('a');
+                    clonedImage.remove();
+                    if (link&&!link.querySelector('img')&&!link.textContent.trim()) link.remove();
+                    return;
+                }
+                clonedImage.setAttribute('src',imageData.src);
+                imageItems.push(imageData);
+            });
+            inlineElements.push({
+                type:'paragraph',
+                html:paragraphClone.outerHTML,
+                imageItems,
+                node:paragraph
+            });
+        });
+
+        [...images].forEach(image=>{
+            const imageData=selectedImages.get(image);
+            if (!imageData||image.closest('p')?.textContent.trim()) return;
+            inlineElements.push({
+                type:'image',
+                image:imageData,
+                node:getPostImageBlockElement(image)
+            });
+        });
+
+        inlineElements.sort((a,b)=>{
+            const position=a.node.compareDocumentPosition(b.node);
+            if (position&Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+            if (position&Node.DOCUMENT_POSITION_PRECEDING) return 1;
+            return 0;
+        });
+
+        const existingContent=slideshows[index].tripInlineContent.get(sourcePostId)||[];
+        slideshows[index].tripInlineContent.set(
+            sourcePostId,
+            existingContent.concat(inlineElements.map(({node,...element})=>element))
+        );
     }
 
     function getCaptions(htmlDoc) {
@@ -2559,18 +2620,13 @@
         });
         if (!showImages) return;
 
-        const imagesByPostId=new Map();
-        slideshows[index].imageBuffer.forEach(image=>{
-            if (!image.postId) return;
-            if (!imagesByPostId.has(image.postId)) imagesByPostId.set(image.postId,[]);
-            imagesByPostId.get(image.postId).push(image);
-        });
+        const contentByPostId=new Map(slideshows[index].tripInlineContent);
         document.querySelectorAll('script').forEach(script=>{
             const postId=script.textContent.match(/var\s+postID\d+\s*=\s*['"]([^'"]+)['"]/)?.[1];
-            if (postId&&!imagesByPostId.has(postId)) imagesByPostId.set(postId,[]);
+            if (postId&&!contentByPostId.has(postId)) contentByPostId.set(postId,[]);
         });
 
-        imagesByPostId.forEach((images,postId)=>{
+        contentByPostId.forEach((contentItems,postId)=>{
             const thumbnail=Array.from(document.querySelectorAll('[id^="post-snippet-"]')).find(element=>
                 element.id===`post-snippet-${postId}`||element.id.endsWith(`post-${postId}`)
             );
@@ -2585,7 +2641,7 @@
                 ? postContainer.parentElement
                 : postIdScript&&postIdScript.parentElement;
             if (!insertionPoint||!insertionContainer) {
-                console.warn(`Could not find an insertion point for images from post ID ${postId}`);
+                console.warn(`Could not find an insertion point for trip content from post ID ${postId}`);
                 return;
             }
 
@@ -2602,12 +2658,28 @@
             }
             gallery.replaceChildren();
 
-            images.forEach(image=>{
+            contentItems.forEach(contentItem=>{
+                if (contentItem.type==='paragraph') {
+                    const template=document.createElement('template');
+                    template.innerHTML=contentItem.html;
+                    const paragraph=template.content.firstElementChild;
+                    if (!paragraph) return;
+                    paragraph.querySelectorAll('img').forEach((imageElement,imageIndex)=>{
+                        const imageData=contentItem.imageItems[imageIndex];
+                        if (imageData) imageElement.setAttribute('src',imageData.src);
+                    });
+                    gallery.appendChild(prepareTripInlineImageBlock(paragraph));
+                    return;
+                }
+
+                const image=contentItem.image;
                 if (image.imageBlock) {
                     const template=document.createElement('template');
                     template.innerHTML=image.imageBlock;
                     const imageBlock=template.content.firstElementChild;
                     if (imageBlock) {
+                        const imageElement=imageBlock.querySelector('img');
+                        if (imageElement) imageElement.setAttribute('src',image.src);
                         gallery.appendChild(prepareTripInlineImageBlock(imageBlock));
                         return;
                     }
