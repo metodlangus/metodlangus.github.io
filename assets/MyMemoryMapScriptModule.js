@@ -186,7 +186,6 @@ function handleSliderChange() {
         };
 
     valueDisplay.textContent = specialTitle[slider.value] || slider.value;
-    localStorage.setItem('photosMapSliderValue', slider.value);
 }
 
 function initPhotoSlider() {
@@ -403,7 +402,7 @@ function createMap() {
 
             const photoMarker = L.marker([latitude, longitude], { icon: photoMarkerIcon });
             if (config.isSignedIn) {
-                photoMarker.bindPopup(popupContent, { className: 'photo-popup' });
+                photoMarker.bindPopup(popupContent, { className: 'photo-popup', autoPan: false });
             } else {
                 photoMarker.on('click', (e) => { e.originalEvent.stopPropagation(); e.originalEvent.preventDefault(); });
             }
@@ -411,29 +410,29 @@ function createMap() {
         });
     }
 
-    function findAndOpenPhotoMarker(lat, lng) {
-        const tolerance = 0.00001;
-        function searchGroup(group) {
-            let found = null;
-            group.eachLayer(marker => {
-                if (found) return;
-                const pos = marker.getLatLng();
-                if (
-                    Math.abs(pos.lat - lat) < tolerance &&
-                    Math.abs(pos.lng - lng) < tolerance
-                ) {
-                    found = marker;
-                }
-            });
-            return found;
-        }
-        let marker = searchGroup(markers);
-        if (!marker && config.enableRelive) {
-            marker = searchGroup(reliveMarkers);
-        }
-        if (marker) {
-            setTimeout(() => marker.openPopup(), 500);
-        }
+    function openViewportPhotoOnMap(photo) {
+        const popupContent = document.createElement('div');
+        popupContent.className = 'popup-container';
+
+        const link = document.createElement('a');
+        link.href = photo.postLink;
+
+        const image = document.createElement('img');
+        image.src = photo.imageLink;
+        image.alt = photo.postTitle || '';
+        image.className = 'popup-image';
+        link.appendChild(image);
+
+        const caption = document.createElement('div');
+        caption.className = 'popup-caption';
+        caption.textContent = photo.postTitle || '';
+
+        popupContent.append(link, caption);
+
+        const popup = L.popup({ className: 'photo-popup', autoPan: false })
+            .setLatLng([photo.latitude, photo.longitude])
+            .setContent(popupContent);
+        map.openPopup(popup);
     }
 
     fetch(photoListUrl)
@@ -453,6 +452,11 @@ function createMap() {
         applyBtn.style.opacity = config.isSignedIn ? '1'       : '0.7';
 
         applyBtn.addEventListener('click', function () {
+            const photoSlider = document.getElementById('photosMapSliderElement');
+            if (photoSlider) {
+                localStorage.setItem('photosMapSliderValue', photoSlider.value);
+            }
+
             const dayFilterStart       = document.getElementById('dayFilterStart').value       || "1970-01-01";
             const dayFilterEnd         = document.getElementById('dayFilterEnd').value         || "9999-12-31";
             const timeFilterStart      = document.getElementById('timeFilterStart').value      || "00:00";
@@ -947,16 +951,7 @@ function createMap() {
                 e.preventDefault();
                 e.stopPropagation();
 
-                map.setView(
-                    [photo.latitude, photo.longitude],
-                    Math.max(map.getZoom(), 16),
-                    {
-                        animate: true
-                    }
-                );
-
-                // Optional: open matching popup
-                findAndOpenPhotoMarker(photo.latitude, photo.longitude);
+                openViewportPhotoOnMap(photo);
             });
 
             item.dataset.lat = photo.latitude;
