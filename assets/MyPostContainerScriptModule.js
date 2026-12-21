@@ -12,8 +12,13 @@
         const container = document.getElementById('explorePostsContainer');
         const status = document.getElementById('explorePostsStatus');
         const feedUrl = container.dataset.feedUrl || `${WindowBaseUrl}/data/explore-posts.json`;
+        const reliveFeedUrl = container.dataset.reliveFeedUrl;
+        const includeReliveToggle = document.getElementById('includeRelivePosts');
+        const includeReliveOptionsToggle = document.getElementById('includeReliveOptionsToggle');
+        const includeReliveOptions = document.getElementById('includeReliveOptions');
         const cacheBaseKey = `explore-posts:${window.location.pathname}`;
         const selectedModeKey = `${cacheBaseKey}:selected-mode`;
+        const includeReliveKey = `${cacheBaseKey}:include-relive`;
         const cacheDurationMs = 30 * 60 * 1000;
         const batchSize = 12;
         const sentinel = document.createElement('div');
@@ -22,6 +27,7 @@
         );
         const sortModes = ['random', 'newest', 'year-cycle-past', 'year-cycle-future'];
         let sortMode = readSelectedMode();
+        let includeRelivePosts = readIncludeRelivePreference();
         let posts = [];
         let sourcePosts = null;
         let nextPostIndex = 0;
@@ -40,6 +46,20 @@
                 }
             });
         });
+        if (includeReliveToggle) {
+            includeReliveToggle.checked = includeRelivePosts;
+            includeReliveToggle.disabled = true;
+            includeReliveToggle.addEventListener('change', () => {
+                changeIncludeRelivePosts(includeReliveToggle.checked);
+            });
+        }
+        if (includeReliveOptionsToggle && includeReliveOptions) {
+            includeReliveOptionsToggle.addEventListener('click', () => {
+                const isExpanded = includeReliveOptionsToggle.getAttribute('aria-expanded') === 'true';
+                includeReliveOptionsToggle.setAttribute('aria-expanded', String(!isExpanded));
+                includeReliveOptions.hidden = isExpanded;
+            });
+        }
 
         function readSelectedMode() {
             try {
@@ -62,8 +82,29 @@
             }
         }
 
-        function getCacheKey(mode) {
-            return `${cacheBaseKey}:${mode}`;
+        function readIncludeRelivePreference() {
+            try {
+                const savedPreference = sessionStorage.getItem(includeReliveKey);
+                return savedPreference === null
+                    ? Boolean(includeReliveToggle?.checked)
+                    : savedPreference === 'true';
+            } catch (error) {
+                console.warn('Could not read the explore posts source preference:', error);
+                return Boolean(includeReliveToggle?.checked);
+            }
+        }
+
+        function saveIncludeRelivePreference() {
+            try {
+                sessionStorage.setItem(includeReliveKey, String(includeRelivePosts));
+            } catch (error) {
+                console.error('Could not save the explore posts source preference:', error);
+            }
+        }
+
+        function getCacheKey(mode, includeRelive = includeRelivePosts) {
+            const source = includeRelive ? 'with-relive' : 'blog-only';
+            return `${cacheBaseKey}:${mode}:${source}`;
         }
 
         function setStatus(message) {
@@ -361,6 +402,29 @@
             observeNextBatch();
         }
 
+        function changeIncludeRelivePosts(shouldIncludeRelive) {
+            if (shouldIncludeRelive === includeRelivePosts) {
+                return;
+            }
+
+            includeRelivePosts = shouldIncludeRelive;
+            saveIncludeRelivePreference();
+            observer?.disconnect();
+            observer = undefined;
+            window.removeEventListener('scroll', checkSentinelPosition);
+            container.replaceChildren(sentinel);
+            sentinel.style.display = '';
+            nextPostIndex = 0;
+            isLoading = false;
+            posts = [];
+            sourcePosts = null;
+            sortOptions.forEach(option => {
+                option.disabled = true;
+            });
+            includeReliveToggle.disabled = true;
+            fetchPosts();
+        }
+
         async function fetchPosts() {
             const cachedState = readCachedState();
             setStatus(cachedState ? 'Obnavljanje objav ...' : 'Nalaganje objav ...');
@@ -379,6 +443,20 @@
                         throw new Error('Explore posts feed has an invalid format');
                     }
                     sourcePosts = data.posts;
+                    if (includeRelivePosts) {
+                        if (!reliveFeedUrl) {
+                            throw new Error('Relive posts feed URL is missing');
+                        }
+                        const reliveResponse = await fetch(reliveFeedUrl);
+                        if (!reliveResponse.ok) {
+                            throw new Error(`Failed to load ${reliveFeedUrl}: ${reliveResponse.status}`);
+                        }
+                        const reliveData = await reliveResponse.json();
+                        if (!Array.isArray(reliveData.posts)) {
+                            throw new Error('Relive posts feed has an invalid format');
+                        }
+                        sourcePosts = sourcePosts.concat(reliveData.posts);
+                    }
                     posts = orderPosts(sourcePosts, sortMode);
                 }
 
@@ -391,6 +469,9 @@
                 sortOptions.forEach(option => {
                     option.disabled = false;
                 });
+                if (includeReliveToggle) {
+                    includeReliveToggle.disabled = false;
+                }
 
                 if (cachedState) {
                     restoreCachedState(cachedState);
@@ -401,6 +482,9 @@
                 observeNextBatch();
             } catch (error) {
                 console.error('Explore posts error:', error);
+                if (includeReliveToggle) {
+                    includeReliveToggle.disabled = false;
+                }
                 setStatus('Objav trenutno ni mogoče naložiti. ');
                 const retryButton = document.createElement('button');
                 retryButton.type = 'button';

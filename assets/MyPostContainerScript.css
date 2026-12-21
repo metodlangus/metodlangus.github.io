@@ -247,6 +247,10 @@ h2.my-title {
 }
 
 .post-order-controls legend {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 6px;
   font-weight: 700;
 }
@@ -255,4 +259,39 @@ h2.my-title {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.post-source-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.post-source-toggle span {
+  display: flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.post-source-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.post-source-options {
+  flex: 0 0 100%;
+  margin-bottom: 4px;
 }

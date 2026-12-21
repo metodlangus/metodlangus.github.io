@@ -2640,7 +2640,15 @@ def generate_explore_posts_page(entries):
         {searchbox_html}
         <h1>Raziskovanje objav</h1>
         <fieldset class="post-order-controls">
-          <legend>Vrstni red objav</legend>
+          <legend class="post-order-legend">
+            <span>Vrstni red objav</span>
+            <button type="button" class="post-source-toggle" id="includeReliveOptionsToggle"
+              aria-label="Dodatne možnosti" aria-expanded="false" aria-controls="includeReliveOptions"
+              title="Dodatne možnosti"><span aria-hidden="true">⋯</span></button>
+          </legend>
+          <div class="post-source-options" id="includeReliveOptions" hidden>
+            <label><input type="checkbox" id="includeRelivePosts"> Vključi Relive objave</label>
+          </div>
           <label><input type="radio" name="explore-post-order" value="year-cycle-past" checked> Letni krog, od današnjega dne nazaj</label>
           <label><input type="radio" name="explore-post-order" value="year-cycle-future"> Letni krog, od današnjega dne naprej</label>
           <label><input type="radio" name="explore-post-order" value="random"> Naključno</label>
@@ -2648,7 +2656,8 @@ def generate_explore_posts_page(entries):
         </fieldset>
         <p id="explorePostsStatus" role="status" aria-live="polite">Nalaganje objav ...</p>
         <div id="explorePostsContainer" class="blog-posts hfeed container"
-          data-feed-url="{BASE_SITE_URL}/data/explore-posts.json"></div>
+          data-feed-url="{BASE_SITE_URL}/data/explore-posts.json"
+          data-relive-feed-url="{BASE_SITE_URL}/relive/data/explore-posts.json"></div>
       </div>
     </div>
   </div>
