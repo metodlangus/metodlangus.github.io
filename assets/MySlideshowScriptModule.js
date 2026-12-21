@@ -124,10 +124,14 @@
     const tripSlideshowViewModes = [];
     const imageLoadStatus = new Map();
     const imageZoomStates = new WeakMap();
+    const textScalingRefreshTimeouts = [];
     let activeFullscreenIndex = null;
     let currentSlideshowIndex = 0;
     let keyboardListenersAdded = false;
+    let resizeListenerAdded = false;
     let trackPhotoTextPromise = null;
+    let helpOverlay = null;
+    let helpStatusInterval = null;
 
     // Array to hold all slideshows data
     let slideshows = [];
@@ -1811,6 +1815,10 @@
                 <div class='slideshow-outer-container' id="slideshowOuterContainer-${index}">
                     <div class='slideshow-container' id="slideshowContainer-${index}">
 
+                        <div class="overlay-title-hover-container"
+                                onmouseenter="toggleSlideshowTitleOnHover(${index}, true)"
+                                onmouseleave="toggleSlideshowTitleOnHover(${index}, false)"></div>
+
                         <div class="overlay-progress-container" id="overlayProgressContainer-${index}"
                                 onmouseenter="toggleProgressBarVisibility(${index}, '5px', 'hover')"
                                 onmouseleave="toggleProgressBarVisibility(${index}, '0px', 'hover')">
@@ -1958,6 +1966,7 @@
                 imageBuffer: [], shuffledImages: [],
                 tripInlineContent: new Map(),
                 currentBatchIndex: 0, activeSlide: 0,
+                titleHidden: false, titleHoverActive: false,
                 hideTimeout: null, slideshowTimeout: null,
                 clickCount: -1, slideshowSpeed: 3000, qualityValue: 7,
                 isSlideshowRunning: false, wasSlideshowRunning: false, pauseSlideshowFlag: false,
@@ -2181,8 +2190,9 @@
 
     function autoSetQuality(index) {
         if (autoQualityCheckbox[index].checked) {
-            let containerWidth=slideshowContainer[index].offsetWidth;
-            let containerHeight=slideshowContainer[index].offsetHeight;
+            const containerBounds=slideshowContainer[index].getBoundingClientRect();
+            const containerWidth=containerBounds.width;
+            const containerHeight=containerBounds.height;
             const fontSize=Math.max(containerWidth/40, 12);
             const padding=Math.max(containerWidth/60, 8);
             const textElements=slideshowContainer[index].querySelectorAll('.text, .uppertext, .date');
@@ -2227,6 +2237,28 @@
             else if (comparisonValue>containerSize) qualitySliderElement[index].style.accentColor='red';
             else qualitySliderElement[index].style.accentColor='';
         }
+    }
+
+    function resetSlideshowTextScaling(index) {
+        const container=slideshowContainer[index];
+        if (!container) return;
+        const textElements=container.querySelectorAll('.text, .uppertext, .date');
+        textElements.forEach(textElement=>{
+            textElement.style.removeProperty('font-size');
+            textElement.style.removeProperty('padding');
+            textElement.style.removeProperty('bottom');
+        });
+    }
+
+    function refreshSlideshowTextScaling(index) {
+        const autoQualityEnabled=autoQualityCheckbox[index] && autoQualityCheckbox[index].checked;
+        autoSetQuality(index);
+        if (!autoQualityEnabled) resetSlideshowTextScaling(index);
+    }
+
+    function scheduleSlideshowTextScalingRefresh(index) {
+        clearTimeout(textScalingRefreshTimeouts[index]);
+        textScalingRefreshTimeouts[index]=setTimeout(()=>refreshSlideshowTextScaling(index),250);
     }
 
     /* ═══════════════════════════════════════════════════════════════
@@ -2398,10 +2430,31 @@
 
     function toggleDescription(index) {
         const descriptions=descriptionControlStyle[index];
-        if (slideshows[index].descriptionClickCount===0) descriptions.forEach(d=>{d.style.backgroundColor='rgba(0,0,0,0.55)';d.style.display='';});
-        else if (slideshows[index].descriptionClickCount===1) descriptions.forEach(d=>{d.style.backgroundColor='rgba(0,0,0,0)';});
-        else { descriptions.forEach(d=>{d.style.display='none';}); slideshows[index].descriptionClickCount=-1; }
-        slideshows[index].descriptionClickCount++;
+        const shouldHide=descriptions.some(description=>description.style.display!=='none');
+        descriptions.forEach(description=>{description.style.display=shouldHide?'none':'';});
+    }
+
+    function toggleSlideshowTextVisibility(index, selector) {
+        const textElements=Array.from(slideshowContainer[index].querySelectorAll(selector));
+        const isTitle=selector==='.uppertext';
+        const shouldHide=isTitle ? !slideshows[index].titleHidden : textElements.some(textElement=>textElement.style.display!=='none');
+        textElements.forEach(textElement=>{textElement.style.display=shouldHide?'none':'';});
+        if (isTitle) {
+            slideshows[index].titleHidden=shouldHide;
+            toggleSlideshowTitleOnHover(index,slideshows[index].titleHoverActive);
+        }
+    }
+
+    function toggleSlideshowTitleOnHover(index, isHovering) {
+        const slideshow=slideshows[index];
+        if (!slideshow) return;
+        slideshow.titleHoverActive=isHovering;
+        const titles=slideContainers[index].map(slide=>slide.querySelector('.uppertext'));
+        titles.forEach((title,titleIndex)=>{
+            if (title) title.style.display=slideshow.titleHidden
+                ? (isHovering && titleIndex===slideshow.activeSlide ? '' : 'none')
+                : '';
+        });
     }
 
     function setSlideshowQuality(index) {
@@ -2547,25 +2600,30 @@
         document.addEventListener('keydown',({key,ctrlKey,metaKey,altKey})=>{
             if (ctrlKey||metaKey||altKey) return;
             const index=activeFullscreenIndex!==null?activeFullscreenIndex:currentSlideshowIndex;
-            const actions={
-                ArrowRight:()=>enqueueManualSlide(index,1), ArrowLeft:()=>enqueueManualSlide(index,-1),
-                s:()=>{ const _md=document.getElementById(`tp-map-ss-${index}`); const _ts=trackStates[index]; if(_md&&_md.style.display!=='none'&&_ts&&_ts.ready){_ts.playing?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);}else{slideshows[index].isSlideshowRunning?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);} },
-                n:()=>toggleNavigation(index), u:()=>toggleDescription(index), f:()=>toggleFullscreen(index),
-                q:()=>{autoQualityCheckbox[index].checked=!autoQualityCheckbox[index].checked;autoSetQuality(index);},
-                p:()=>preloadAllImages(index), t:()=>toggleSlideshowOrImageVisibility(index), b:()=>toggleProgressBarVisibility(index,0,'key'),
-                e:()=>{slideshows[index].errorFlag=!slideshows[index].errorFlag;},
-                '+':()=>{speedSliderElement[index].value=Math.min(Number(speedSliderElement[index].value)+stepSpeed,maxSpeed);updateSlideshowSpeed(index);},
-                '-':()=>{speedSliderElement[index].value=Math.max(Number(speedSliderElement[index].value)-stepSpeed,minSpeed);updateSlideshowSpeed(index);},
-                '5':()=>{ const _md=document.getElementById(`tp-map-ss-${index}`); const _ts=trackStates[index]; if(_md&&_md.style.display!=='none'&&_ts&&_ts.ready){_ts.playing?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);}else{slideshows[index].isSlideshowRunning?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);} },
-                '2':()=>toggleNavigation(index), '7':()=>toggleDescription(index), '1':()=>toggleFullscreen(index),
-                '9':()=>{autoQualityCheckbox[index].checked=!autoQualityCheckbox[index].checked;autoSetQuality(index);},
-                '0':()=>preloadAllImages(index), '3':()=>toggleProgressBarVisibility(index,0,'key'),
-                '8':()=>{slideshows[index].errorFlag=!slideshows[index].errorFlag;},
-                '4':()=>{speedSliderElement[index].value=Math.min(Number(speedSliderElement[index].value)+stepSpeed,maxSpeed);updateSlideshowSpeed(index);},
-                '6':()=>{speedSliderElement[index].value=Math.max(Number(speedSliderElement[index].value)-stepSpeed,minSpeed);updateSlideshowSpeed(index);}
-            };
-            actions[key]?.();
+            performShortcut(index, key);
         });
+    }
+
+    function performShortcut(index, key) {
+        const actions={
+            ArrowRight:()=>enqueueManualSlide(index,1), ArrowLeft:()=>enqueueManualSlide(index,-1),
+            s:()=>{ const _md=document.getElementById(`tp-map-ss-${index}`); const _ts=trackStates[index]; if(_md&&_md.style.display!=='none'&&_ts&&_ts.ready){_ts.playing?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);}else{slideshows[index].isSlideshowRunning?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);} },
+            n:()=>toggleNavigation(index), u:()=>toggleDescription(index), h:()=>toggleSlideshowTextVisibility(index,'.uppertext'), d:()=>toggleSlideshowTextVisibility(index,'.date'), f:()=>toggleFullscreen(index),
+            q:()=>{autoQualityCheckbox[index].checked=!autoQualityCheckbox[index].checked;autoSetQuality(index);},
+            p:()=>preloadAllImages(index), t:()=>toggleSlideshowOrImageVisibility(index), b:()=>toggleProgressBarVisibility(index,0,'key'),
+            e:()=>{slideshows[index].errorFlag=!slideshows[index].errorFlag;},
+            '+':()=>{speedSliderElement[index].value=Math.min(Number(speedSliderElement[index].value)+stepSpeed,maxSpeed);updateSlideshowSpeed(index);},
+            '-':()=>{speedSliderElement[index].value=Math.max(Number(speedSliderElement[index].value)-stepSpeed,minSpeed);updateSlideshowSpeed(index);},
+            '5':()=>{ const _md=document.getElementById(`tp-map-ss-${index}`); const _ts=trackStates[index]; if(_md&&_md.style.display!=='none'&&_ts&&_ts.ready){_ts.playing?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);}else{slideshows[index].isSlideshowRunning?pauseSlideshow(index,SLIDESHOW_VISIBLE):resumeSlideshow(index,SLIDESHOW_VISIBLE);} },
+            '2':()=>toggleNavigation(index), '7':()=>toggleDescription(index), '1':()=>toggleFullscreen(index),
+            '9':()=>{autoQualityCheckbox[index].checked=!autoQualityCheckbox[index].checked;autoSetQuality(index);},
+            '0':()=>preloadAllImages(index), '3':()=>toggleProgressBarVisibility(index,0,'key'),
+            '8':()=>{slideshows[index].errorFlag=!slideshows[index].errorFlag;},
+            '4':()=>{speedSliderElement[index].value=Math.min(Number(speedSliderElement[index].value)+stepSpeed,maxSpeed);updateSlideshowSpeed(index);},
+            '6':()=>{speedSliderElement[index].value=Math.max(Number(speedSliderElement[index].value)-stepSpeed,minSpeed);updateSlideshowSpeed(index);}
+        };
+        actions[key.length === 1 ? key.toLowerCase() : key]?.();
+        updateHelpShortcutStatuses(index);
     }
 
     function toggleProgressBarVisibility(index, height, mode) {
@@ -2866,7 +2924,7 @@
         if (document.fullscreenElement) slideshowContainer[index].classList.remove('light-theme');
         else slideshowContainer[index].classList.add('light-theme');
         
-        setTimeout(() => autoSetQuality(index), 250);
+        scheduleSlideshowTextScalingRefresh(index);
     }
 
     function pauseSlideshow(index,isSlideshowHidden) {
@@ -2976,6 +3034,7 @@
             else { updateSlide(index,slideContainers[index][prevSlide],slideshows[index].shuffledImages[prevIndex],'prev'); preloadThisImage(index,prevIndex); }
             slideContainers[index][slideshows[index].activeSlide].classList.remove('fade-out');
             slideContainers[index][slideshows[index].activeSlide].classList.add('fade-in');
+            if (slideshows[index].titleHoverActive) toggleSlideshowTitleOnHover(index,true);
         },10);
 
         // Only restart slideshow timer in normal mode; track mode owns its own timing
@@ -3160,18 +3219,80 @@
         else enqueueManualSlide(index, direction);
     }
     // Help functionality
-    function showHelp() {
+    function getShortcutStatus(index, shortcut) {
+        const slideshow=slideshows[index];
+        const mapDiv=document.getElementById(`tp-map-ss-${index}`);
+        const track=trackStates[index];
+        const trackOn=mapDiv && mapDiv.style.display!=='none' && track && track.ready;
+        const total=slideshow.shuffledImages.length;
+
+        switch (shortcut) {
+            case 's':
+                return (trackOn ? track.playing : slideshow.isSlideshowRunning) ? 'Predvaja' : 'Ustavljeno';
+            case 'ArrowLeft':
+            case 'ArrowRight':
+                return total && slideshow.currentBatchIndex
+                    ? `${(slideshow.currentBatchIndex-1+total)%total+1} / ${total}`
+                    : `— / ${total}`;
+            case 'f':
+                return document.fullscreenElement ? 'Celozaslonsko' : 'Okno';
+            case 'n':
+                return slideshow.clickCount===2 ? 'Skrita' : 'Prikazana';
+            case 'u':
+                return descriptionControlStyle[index].some(description=>description.style.display!=='none')
+                    ? 'Prikazan' : 'Skrit';
+            case 'h':
+                return slideshows[index].titleHidden ? 'Skrit' : 'Prikazan';
+            case 'd':
+                return Array.from(slideshowContainer[index].querySelectorAll('.date')).some(date=>date.style.display!=='none')
+                    ? 'Prikazan' : 'Skrit';
+            case 'q':
+                return autoQualityCheckbox[index].checked ? 'Vklopljena' : 'Izklopljena';
+            case 'p':
+                return `${total} slik`;
+            case 't':
+                return mySlideshowContainer[index].style.display==='none' ? 'Skrit' : 'Prikazan';
+            case 'b':
+                return slideshow.progressBarHeightKey==='0px' ? 'Skrita' : 'Prikazana';
+            case 'e':
+                return slideshow.errorFlag ? 'Vklopljen' : 'Izklopljen';
+            case '+':
+            case '-':
+                return `${speedSliderElement[index].value} s`;
+            default:
+                return '';
+        }
+    }
+
+    function updateHelpShortcutStatuses(index) {
+        if (!helpOverlay) return;
+        helpOverlay.querySelectorAll('[data-status-for]').forEach(status => {
+            status.textContent=getShortcutStatus(index,status.dataset.statusFor);
+        });
+    }
+
+    function closeHelp() {
+        if (helpOverlay && helpOverlay.parentNode) helpOverlay.parentNode.removeChild(helpOverlay);
+        clearInterval(helpStatusInterval);
+        helpStatusInterval = null;
+        helpOverlay = null;
+    }
+
+    function showHelp(index) {
+        if (helpOverlay) return;
+
         const overlay = document.createElement('div');
         overlay.className = 'help-overlay';
+        helpOverlay = overlay;
         const modal = document.createElement('div');
         modal.className = 'help-modal';
 
         const closeBtn = document.createElement('button');
         closeBtn.className = 'help-close';
         closeBtn.textContent = '×';
-        closeBtn.onclick = () => {
-            document.body.removeChild(overlay);
-        };
+        closeBtn.type = 'button';
+        closeBtn.setAttribute('aria-label', 'Zapri pomoč');
+        closeBtn.onclick = closeHelp;
 
         const title = document.createElement('h2');
         title.textContent = 'Pomoč za predvajalnik';
@@ -3201,20 +3322,26 @@
         shortcutsSection.className = 'help-section';
         shortcutsSection.innerHTML = `
             <h3>Tipke</h3>
-            <div class="help-item"><span class="help-key">S / 5</span><span class="help-desc">Zaženi ali ustavi predvajanje</span></div>
-            <div class="help-item"><span class="help-key">←</span><span class="help-desc">Pojdi na prejšnjo sliko</span></div>
-            <div class="help-item"><span class="help-key">→</span><span class="help-desc">Pojdi na naslednjo sliko</span></div>
-            <div class="help-item"><span class="help-key">F / 1</span><span class="help-desc">Vklopi/izklopi celozaslonski način</span></div>
-            <div class="help-item"><span class="help-key">N / 2</span><span class="help-desc">Pokaži/skrij navigacijo</span></div>
-            <div class="help-item"><span class="help-key">U / 7</span><span class="help-desc">Pokaži/skrij opis</span></div>
-            <div class="help-item"><span class="help-key">Q / 9</span><span class="help-desc">Vklopi/izklopi samodejno kvaliteto</span></div>
-            <div class="help-item"><span class="help-key">P / 0</span><span class="help-desc">Prednaloži vse slike</span></div>
-            <div class="help-item"><span class="help-key">T</span><span class="help-desc">Skrij/prikaži predvajalnik</span></div>
-            <div class="help-item"><span class="help-key">B / 3</span><span class="help-desc">Pokaži/skrij vrstico napredka</span></div>
-            <div class="help-item"><span class="help-key">E / 8</span><span class="help-desc">Skrij/prikaži prikaz napak</span></div>
-            <div class="help-item"><span class="help-key">+ / 4</span><span class="help-desc">Povečaj hitrost</span></div>
-            <div class="help-item"><span class="help-key">- / 6</span><span class="help-desc">Zmanjšaj hitrost</span></div>
+            <button type="button" class="help-item help-shortcut" data-shortcut="s"><span class="help-key">S / 5</span><span class="help-desc">Zaženi ali ustavi predvajanje</span><span class="help-status" data-status-for="s"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="ArrowLeft"><span class="help-key">←</span><span class="help-desc">Pojdi na prejšnjo sliko</span><span class="help-status" data-status-for="ArrowLeft"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="ArrowRight"><span class="help-key">→</span><span class="help-desc">Pojdi na naslednjo sliko</span><span class="help-status" data-status-for="ArrowRight"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="f"><span class="help-key">F / 1</span><span class="help-desc">Vklopi/izklopi celozaslonski način</span><span class="help-status" data-status-for="f"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="n"><span class="help-key">N / 2</span><span class="help-desc">Pokaži/skrij navigacijo</span><span class="help-status" data-status-for="n"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="u"><span class="help-key">U / 7</span><span class="help-desc">Pokaži/skrij opis</span><span class="help-status" data-status-for="u"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="h"><span class="help-key">H</span><span class="help-desc">Skrij/prikaži naslov</span><span class="help-status" data-status-for="h"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="d"><span class="help-key">D</span><span class="help-desc">Skrij/prikaži datum</span><span class="help-status" data-status-for="d"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="q"><span class="help-key">Q / 9</span><span class="help-desc">Vklopi/izklopi samodejno kvaliteto</span><span class="help-status" data-status-for="q"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="p"><span class="help-key">P / 0</span><span class="help-desc">Prednaloži vse slike</span><span class="help-status" data-status-for="p"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="t"><span class="help-key">T</span><span class="help-desc">Skrij/prikaži predvajalnik</span><span class="help-status" data-status-for="t"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="b"><span class="help-key">B / 3</span><span class="help-desc">Pokaži/skrij vrstico napredka</span><span class="help-status" data-status-for="b"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="e"><span class="help-key">E / 8</span><span class="help-desc">Skrij/prikaži prikaz napak</span><span class="help-status" data-status-for="e"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="+"><span class="help-key">+ / 4</span><span class="help-desc">Povečaj hitrost</span><span class="help-status" data-status-for="+"></span></button>
+            <button type="button" class="help-item help-shortcut" data-shortcut="-"><span class="help-key">- / 6</span><span class="help-desc">Zmanjšaj hitrost</span><span class="help-status" data-status-for="-"></span></button>
         `;
+        shortcutsSection.addEventListener('click', event => {
+            const shortcutButton = event.target.closest('[data-shortcut]');
+            if (shortcutButton) performShortcut(index, shortcutButton.dataset.shortcut);
+        });
 
         modal.appendChild(closeBtn);
         modal.appendChild(title);
@@ -3222,12 +3349,14 @@
         modal.appendChild(clickSection);
         modal.appendChild(shortcutsSection);
         overlay.appendChild(modal);
-        document.body.appendChild(overlay);
+        (document.fullscreenElement || document.body).appendChild(overlay);
+        updateHelpShortcutStatuses(index);
+        helpStatusInterval=window.setInterval(()=>updateHelpShortcutStatuses(index),500);
 
         // Close on overlay click
         overlay.addEventListener('click', (e) => {
             if (e.target === overlay) {
-                document.body.removeChild(overlay);
+                closeHelp();
             }
         });
     }
@@ -3300,7 +3429,7 @@
             nextPhoto[index].addEventListener('click',()=>enqueueManualSlide(index,1));
             toggleNavigationButton[index].addEventListener('click',()=>toggleNavigation(index));
             settingsButton[index].addEventListener('click',()=>openSettings(index));
-            infoButton[index].addEventListener('click',()=>showHelp());
+            infoButton[index].addEventListener('click',()=>showHelp(index));
             fullscreenButton[index].addEventListener('click',()=>toggleFullscreen(index));
             sliderContainer[index].addEventListener('mouseenter',()=>clearTimeout(slideshows[index].hideTimeout));
             sliderContainer[index].addEventListener('mouseleave',()=>refreshAutoHide(index));
@@ -3310,6 +3439,10 @@
         });
 
         document.addEventListener('fullscreenchange',()=>{
+            if (helpOverlay) {
+                if (document.fullscreenElement) document.fullscreenElement.appendChild(helpOverlay);
+                else closeHelp();
+            }
             for(let index=0;index<slideshows.length;index++){
                 updateFullscreenIcons(index);
                 if (!document.fullscreenElement) {
@@ -3317,6 +3450,7 @@
                     [progressBarContainer[index], slideshowContainer[index], slideshowOuterContainer[index], mySlideshowContainer[index]]
                         .forEach(el => el.classList.remove('fullscreen'));
                     activeFullscreenIndex = null;
+                    scheduleSlideshowTextScalingRefresh(index);
                 }
             }
         });
@@ -3364,7 +3498,16 @@
                 fetchData(index); updateSlideshowSpeed(index); checkAndInitialize(index);
             });
         });
-        window.onresize=function(){ numberOfSlideshows.forEach(index=>{autoSetQuality(index); const ts=trackStates[index]; if (ts && ts.map) ts.map.invalidateSize();}); };
+        if (!resizeListenerAdded) {
+            resizeListenerAdded = true;
+            window.addEventListener('resize',()=>{
+                numberOfSlideshows.forEach(index=>{
+                    scheduleSlideshowTextScalingRefresh(index);
+                    const ts=trackStates[index];
+                    if (ts && ts.map) ts.map.invalidateSize();
+                });
+            });
+        }
     }
 
     window.MySlideshowModule={init};
@@ -3372,5 +3515,6 @@
     window.handleClick=handleClick;
     window.handleSideClick=handleSideClick;
     window.toggleProgressBarVisibility=toggleProgressBarVisibility;
+    window.toggleSlideshowTitleOnHover=toggleSlideshowTitleOnHover;
 
 })(window);
