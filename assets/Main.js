@@ -446,6 +446,59 @@ document.addEventListener("DOMContentLoaded", function () {
     hostname === "127.0.0.1" &&
     window.location.port === "5500";
 
+  const archivePagePath =
+    "/map/uporabne-povezave";
+
+  if (
+    isProduction &&
+    window.location.pathname.replace(/\/+$/, "") === archivePagePath
+  ) {
+    const linksContainer =
+      document.getElementById("useful-links-container");
+    const linksList =
+      linksContainer?.querySelector(".useful-links");
+
+    if (
+      linksList &&
+      !document.getElementById("birthday-archive-link")
+    ) {
+      const archiveEntry =
+        document.createElement("li");
+
+      archiveEntry.id =
+        "birthday-archive-link";
+      archiveEntry.style.marginBottom =
+        "15px";
+      archiveEntry.style.position =
+        "relative";
+
+      const archiveLink =
+        document.createElement("a");
+
+      archiveLink.href =
+        `https://metodlangus.github.io/ostalo/objava/?birthday=${birthdayConfig.birthday}`;
+
+      archiveLink.textContent =
+        "Vse najboljše! 🎂";
+
+      const description =
+        document.createElement("small");
+
+      description.textContent =
+        "Presenečenje za dopolnjenih 30 let";
+
+      archiveEntry.appendChild(archiveLink);
+      archiveEntry.appendChild(
+        document.createElement("br")
+      );
+      archiveEntry.appendChild(description);
+      linksList.appendChild(archiveEntry);
+    }
+  }
+
+  /* The birthday present is archived; open it only through its link. */
+  return;
+
   if (!isProduction && !isLocal) {
     return;
   }
