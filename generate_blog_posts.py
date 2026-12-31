@@ -5,7 +5,7 @@ from slugify import slugify
 from collections import defaultdict
 from datetime import datetime, timezone
 from babel.dates import format_datetime
-from xml.etree.ElementTree import Element, SubElement, ElementTree
+from xml.etree.ElementTree import Element, SubElement, ElementTree, ParseError
 from zoneinfo import ZoneInfo  # Python 3.9+
 from dateutil import parser as dateutil_parser  # pip install python-dateutil
 from bs4 import BeautifulSoup, NavigableString
@@ -19,6 +19,8 @@ import time
 import sys
 import argparse
 import platform
+import math
+from html import escape as html_escape
 # Only import winsound on Windows
 if platform.system() == 'Windows':
     import winsound
@@ -63,6 +65,17 @@ TRACK_STATS = None
 
 BLOG_AUTHOR = "Metod Langus"
 BLOG_TITLE = "Gorski užitki"
+YEAR_RECAP_ACTIVITY_LABELS = (
+    "Alpinizem",
+    "Ferata",
+    "Gorništvo",
+    "Gorski tek",
+    "Pohodništvo",
+    "Sprehod",
+    "Tek",
+    "Turno smučanje",
+)
+GPX_ELAPSED_CACHE = {}
 
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
 SITE_VERIFICATION = os.getenv("SITE_VERIFICATION")
@@ -546,6 +559,313 @@ def build_track_stat_labels_from_content(content_html):
 
     return f'<div class="my-stats-container" style="display: none;">{"".join(labels)}</div>' if labels else ""
 
+def normalize_recap_label(label):
+    return re.sub(r"^(?:\d+\.\s*)+", "", str(label)).strip().casefold()
+
+def get_gpx_elapsed_seconds(gpx_filename):
+    if gpx_filename in GPX_ELAPSED_CACHE:
+        return GPX_ELAPSED_CACHE[gpx_filename]
+
+    gpx_path = PROJECT_ROOT / "GPX_tracks" / gpx_filename
+    if not gpx_path.is_file():
+        print(f"Warning: GPX file not found for yearly recap: {gpx_path}")
+        GPX_ELAPSED_CACHE[gpx_filename] = None
+        return None
+
+    try:
+        root = ElementTree().parse(gpx_path)
+    except (OSError, ParseError) as error:
+        print(f"Warning: Could not read GPX timestamps from {gpx_path}: {error}")
+        GPX_ELAPSED_CACHE[gpx_filename] = None
+        return None
+
+    timestamps = []
+    invalid_timestamp = False
+    for track_point in root.iter():
+        if track_point.tag.rsplit("}", 1)[-1] != "trkpt":
+            continue
+
+        for child in track_point:
+            if child.tag.rsplit("}", 1)[-1] != "time" or not child.text:
+                continue
+            try:
+                timestamp = dateutil_parser.isoparse(child.text.strip())
+            except (TypeError, ValueError):
+                invalid_timestamp = True
+                continue
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamps.append(timestamp)
+
+    if invalid_timestamp:
+        print(f"Warning: Invalid GPX trackpoint timestamp in {gpx_path}")
+    if not timestamps:
+        print(f"Warning: No usable GPX trackpoint timestamps in {gpx_path}")
+        GPX_ELAPSED_CACHE[gpx_filename] = None
+        return None
+
+    elapsed_seconds = (max(timestamps) - min(timestamps)).total_seconds()
+    GPX_ELAPSED_CACHE[gpx_filename] = elapsed_seconds
+    return elapsed_seconds
+
+def parse_track_stat_value(value, filename, stat_name):
+    if value in (None, ""):
+        return None
+    try:
+        parsed_value = float(str(value).replace(",", "."))
+    except ValueError:
+        print(f"Warning: Invalid {stat_name} value for GPX {filename}: {value}")
+        return None
+    if not math.isfinite(parsed_value):
+        print(f"Warning: Non-finite {stat_name} value for GPX {filename}: {value}")
+        return None
+    return parsed_value
+
+def build_recap_track_metrics(content_html, track_stats, include_elapsed=True):
+    totals = {
+        "distance_km": None,
+        "elevation_gain_m": None,
+        "elapsed_seconds": None,
+    }
+    sums = {key: 0.0 for key in totals}
+    found = {key: False for key in totals}
+
+    for filename in sorted(set(extract_gpx_filenames_from_content(content_html))):
+        stats = track_stats.get(filename, {})
+        for key in ("distance_km", "elevation_gain_m"):
+            value = parse_track_stat_value(stats.get(key), filename, key)
+            if value is not None:
+                sums[key] += value
+                found[key] = True
+
+        if include_elapsed:
+            elapsed_seconds = get_gpx_elapsed_seconds(filename)
+            if elapsed_seconds is not None:
+                sums["elapsed_seconds"] += elapsed_seconds
+                found["elapsed_seconds"] = True
+
+    for key in totals:
+        if found[key]:
+            totals[key] = sums[key]
+    return totals
+
+def extract_recap_peaks(content_html, entry_categories):
+    soup = BeautifulSoup(content_html, "html.parser")
+    peaks = []
+
+    for peak_tag in soup.find_all("div", class_=["peak-tag", "peak-tag-manually"]):
+        name_span = peak_tag.select_one("b span")
+        if not name_span:
+            continue
+
+        label2s = []
+        label3s = []
+        category_div = peak_tag.find("div", class_="category")
+        if category_div:
+            category_text = re.sub(r"^\s*\[|\]\s*$", "", category_div.get_text())
+            category_items = category_text.split(",")
+        else:
+            category_items = [
+                category.get("term", "")
+                for category in (entry_categories or [])
+            ]
+
+        for item in category_items:
+            match = re.match(r"^\s*([23])\.\s*(.*?)\s*$", item)
+            if not match:
+                continue
+            value = " ".join(match.group(2).split())
+            if not value:
+                continue
+            target = label2s if match.group(1) == "2" else label3s
+            if value not in target:
+                target.append(value)
+
+        label2 = ", ".join(label2s) if label2s else "Ostalo"
+        categories = [
+            {"label2": label2, "label3": label3}
+            for label3 in (label3s or ["Ostalo"])
+        ]
+        peaks.extend(
+            {
+                "name": " ".join(name.split()),
+                "categories": categories,
+            }
+            for name in name_span.get_text().split(",")
+            if name.strip()
+        )
+
+    return peaks
+
+def summarize_recap_posts(posts):
+    metrics = {}
+    for key in ("distance_km", "elevation_gain_m", "elapsed_seconds"):
+        known_values = [
+            post["metrics"][key]
+            for post in posts
+            if post["metrics"][key] is not None
+        ]
+        metrics[key] = sum(known_values) if known_values else None
+    metrics["post_count"] = len(posts)
+    return metrics
+
+def build_year_recap_data(year, year_posts):
+    track_stats = get_track_stats()
+    activities = {
+        label: {"posts": []}
+        for label in YEAR_RECAP_ACTIVITY_LABELS
+    }
+    peak_map = {}
+    unique_activity_posts = {}
+    peak_hikes = []
+
+    for post_info in year_posts:
+        entry = post_info["entry"]
+        title = entry.get("title", {}).get("$t", "Brez naslova")
+        post_id = post_info.get("post_id") or post_info["slug"]
+        post_link = f"{BASE_SITE_URL}/posts/{year}/{post_info['date'][5:7]}/{post_info['slug']}/"
+        content_html = entry.get("content", {}).get("$t", "")
+        peak_data = extract_recap_peaks(
+            content_html,
+            entry.get("category", []),
+        )
+        post_peaks = {}
+        for peak in peak_data:
+            peak_key = peak["name"].casefold()
+            post_peak = post_peaks.setdefault(
+                peak_key,
+                {"name": peak["name"], "categories": {}},
+            )
+            for category in peak["categories"]:
+                category_key = f"{category['label2']}||{category['label3']}"
+                post_peak["categories"].setdefault(category_key, category)
+
+        category_labels = {
+            normalize_recap_label(category.get("term", ""))
+            for category in entry.get("category", [])
+        }
+        matching_labels = [
+            label for label in YEAR_RECAP_ACTIVITY_LABELS
+            if normalize_recap_label(label) in category_labels
+        ]
+        track_metrics = (
+            build_recap_track_metrics(
+                content_html,
+                track_stats,
+                include_elapsed=bool(matching_labels),
+            )
+            if matching_labels or post_peaks else {
+                "distance_km": None,
+                "elevation_gain_m": None,
+                "elapsed_seconds": None,
+            }
+        )
+        post_date = post_info["date"][:10]
+        post_date_obj = datetime.strptime(post_date, "%Y-%m-%d").replace(
+            tzinfo=ZoneInfo("Europe/Ljubljana")
+        )
+        post = {
+            "id": str(post_id),
+            "title": title,
+            "link": post_link,
+            "date": post_date,
+            "labels": category_labels,
+            "metrics": track_metrics if matching_labels else {
+                "distance_km": None,
+                "elevation_gain_m": None,
+                "elapsed_seconds": None,
+            },
+        }
+
+        if matching_labels:
+            unique_activity_posts.setdefault(post["id"], post)
+            for label in matching_labels:
+                activities[label]["posts"].append(post)
+
+        for peak_key, post_peak in post_peaks.items():
+            peak = peak_map.setdefault(
+                peak_key,
+                {"name": post_peak["name"], "categories": {}, "posts": {}},
+            )
+            peak["categories"].update(post_peak["categories"])
+            peak["posts"].setdefault(post["id"], {
+                "title": title,
+                "link": post_link,
+                "date": post["date"],
+                "date_display": f"{int(post_date[8:10])}/{int(post_date[5:7])}/{post_date[:4]}",
+                "timestamp": int(post_date_obj.timestamp() * 1000),
+                "distance_km": track_metrics["distance_km"] or 0,
+                "elevation_gain_m": track_metrics["elevation_gain_m"] or 0,
+            })
+
+        if post_peaks:
+            peak_hikes.append({
+                "date": f"{int(post_date[8:10])}/{int(post_date[5:7])}/{post_date[:4]}",
+                "dateKey": post_date,
+                "timestamp": int(post_date_obj.timestamp() * 1000),
+                "link": post_link,
+                "links": [post_link],
+                "distanceKm": track_metrics["distance_km"] or 0,
+                "elevationGainM": track_metrics["elevation_gain_m"] or 0,
+                "peaks": sorted(
+                    (peak["name"] for peak in post_peaks.values()),
+                    key=str.casefold,
+                ),
+            })
+
+    activity_rows = []
+    for label in YEAR_RECAP_ACTIVITY_LABELS:
+        activity = activities[label]
+        activity["posts"].sort(key=lambda post: (post["date"], post["title"].casefold()))
+        activity_rows.append({
+            "label": label,
+            "posts": activity["posts"],
+            "metrics": summarize_recap_posts(activity["posts"]),
+        })
+
+    peaks = []
+    for peak in peak_map.values():
+        posts = sorted(
+            peak["posts"].values(),
+            key=lambda post: (post["date"], post["title"].casefold()),
+        )
+        height_match = re.search(
+            r"(\d{3,5})\s*(?:m|metrov|meter|meters|m\.?)\b",
+            peak["name"],
+            re.IGNORECASE,
+        )
+        peaks.append({
+            "name": peak["name"],
+            "posts": posts,
+            "peak_list_entry": {
+                "peakName": peak["name"],
+                "height": int(height_match.group(1)) if height_match else None,
+                "categories": sorted(
+                    peak["categories"].values(),
+                    key=lambda category: (
+                        category["label2"].casefold(),
+                        category["label3"].casefold(),
+                    ),
+                ),
+                "publishedDates": [
+                    {"date": post["date_display"], "link": post["link"]}
+                    for post in posts
+                ],
+            },
+        })
+    peaks.sort(key=lambda peak: peak["name"].casefold())
+
+    annual_posts = list(unique_activity_posts.values())
+    return {
+        "activities": activity_rows,
+        "overall": summarize_recap_posts(annual_posts),
+        "peaks": peaks,
+        "peak_list": {
+            "peaks": [peak["peak_list_entry"] for peak in peaks],
+            "hikes": sorted(peak_hikes, key=lambda hike: hike["timestamp"]),
+        },
+    }
+
 def render_post_html(entry, index, entries_per_page, slugify_func, post_id):
 
     published_raw = entry.get("published", {}).get("$t", "1970-01-01T00:00:00Z")
@@ -926,12 +1246,17 @@ def render_sidebar_settings(picture_settings=True, map_settings=True, current_pa
         """
 
         # Add the conditional section if the page matches
-        if current_page in ("slideshow_page", "gallery_page"):
+        if current_page in ("slideshow_page", "gallery_page", "year-recap"):
             section_html += f"""
         <div style="display: flex; align-items: center; gap: 5px; margin-left: 5px;">
             <span><b>Naključno prikazovanje:</b></span>
             <button id="toggleRandomButton" style="padding: 5px;">DA</button>
         </div>
+        """
+
+        # Date and label filters are only available on the full photo player and gallery.
+        if current_page in ("slideshow_page", "gallery_page"):
+            section_html += f"""
         <div style="margin-top: 10px; margin-left: 5px;">
             <div><b>Slike iz objav:</b></div>
             <div style="margin-top: 5px; margin-left: 20px;">
@@ -2109,6 +2434,261 @@ def generate_label_pages(entries, label_posts_raw):
 
     save_build_cache(cache)
 
+def format_recap_metric(value, metric):
+    if value is None:
+        return "Ni podatka"
+    if metric == "distance_km":
+        return f"{value:.1f} km"
+    if metric == "elevation_gain_m":
+        return f"{int(round(value))} m"
+
+    total_minutes = int(round(value / 60))
+    hours, minutes = divmod(total_minutes, 60)
+    return f"{hours} h {minutes:02d} min"
+
+def render_year_recap_player_config(
+    index,
+    year,
+    activity_label=None,
+    activity_labels=None,
+    photo_tag=None,
+    count_for_settings=False,
+):
+    year_start = datetime(int(year), 1, 1, tzinfo=ZoneInfo("Europe/Ljubljana")).isoformat()
+    year_end = datetime(int(year) + 1, 1, 1, tzinfo=ZoneInfo("Europe/Ljubljana")).isoformat()
+    config = {
+        "year": year,
+        "startDate": year_start,
+        "endDateExclusive": year_end,
+    }
+    if activity_label:
+        config["activityLabel"] = activity_label
+        config["displayTitle"] = f"{activity_label} v letu {year}"
+    if activity_labels:
+        config["activityLabels"] = list(activity_labels)
+        config["displayTitle"] = f"Aktivnosti v letu {year}"
+    if photo_tag:
+        config["photoTag"] = photo_tag
+        if photo_tag == "peak":
+            config["displayTitle"] = f"Vrhovi v letu {year}"
+    if count_for_settings:
+        config["countForSettings"] = True
+
+    config_json = json.dumps(config, ensure_ascii=False)
+    config_json = config_json.replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"""<script>
+      var slideshowTitle{index} = "All pictures";
+      var CoverPhoto{index} = "";
+      window.yearRecapSlideshowConfig{index} = {config_json};
+    </script>"""
+
+def generate_year_recap_page(year, year_posts, cache):
+    recap_data = build_year_recap_data(year, year_posts)
+    output_dir = OUTPUT_DIR / "posts" / year / "povzetek-leta"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "index.html"
+    page_url = f"{BASE_SITE_URL}/posts/{year}/povzetek-leta/"
+
+    active_activities = [
+        activity for activity in recap_data["activities"]
+        if activity["metrics"]["post_count"] > 0
+    ]
+    active_activities.sort(
+        key=lambda activity: activity["metrics"]["post_count"],
+        reverse=True,
+    )
+    activity_options = "".join(
+        f'<option value="{html_escape(activity["label"], quote=True)}">{html_escape(activity["label"])}</option>'
+        for activity in active_activities
+    )
+    metric_labels = (
+        ("distance_km", "Razdalja"),
+        ("elevation_gain_m", "Vzpon"),
+        ("elapsed_seconds", "Čas"),
+    )
+
+    def render_metrics(metrics):
+        return "".join(
+            f"""<div class="year-recap-stat">
+              <span>{label}</span>
+              <strong>{format_recap_metric(metrics[key], key)}</strong>
+            </div>"""
+            for key, label in metric_labels
+        )
+
+    activity_sections = []
+    overall_player_config = render_year_recap_player_config(
+        0,
+        year,
+        activity_labels=YEAR_RECAP_ACTIVITY_LABELS,
+        count_for_settings=True,
+    )
+    player_index = 1
+    for activity in active_activities:
+        label = activity["label"]
+        posts_html = "".join(
+            f'<li><time datetime="{html_escape(post["date"], quote=True)}">{post["date"][8:10]}.{post["date"][5:7]}.{post["date"][:4]}</time> '
+            f'<a href="{html_escape(post["link"], quote=True)}">{html_escape(post["title"])}</a></li>'
+            for post in activity["posts"]
+        )
+        player_config = render_year_recap_player_config(
+            player_index,
+            year,
+            activity_label=label,
+        )
+        player_index += 1
+        activity_sections.append(f"""<section class="year-recap-activity" data-activity="{html_escape(label, quote=True)}">
+          <h2>{html_escape(label)}</h2>
+          <p class="year-recap-post-count">{activity['metrics']['post_count']} objav</p>
+          <div class="year-recap-stats">{render_metrics(activity["metrics"])}</div>
+          <h3>Izbrane fotografije</h3>
+          {player_config}
+          <details>
+            <summary>Objave ({activity['metrics']['post_count']})</summary>
+            <ul class="year-recap-post-list">{posts_html or "<li>Ni objav s to oznako.</li>"}</ul>
+          </details>
+        </section>""")
+
+    peak_player_config = render_year_recap_player_config(
+        player_index,
+        year,
+        photo_tag="peak",
+    )
+    peak_list_data_json = json.dumps(
+        recap_data["peak_list"],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    peak_list_data_json = (
+        peak_list_data_json
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+    sidebar_html = generate_sidebar_html(
+        picture_settings=True,
+        map_settings=False,
+        current_page="year-recap",
+    )
+    header_html = generate_header_html()
+    searchbox_html = generate_searchbox_html()
+    footer_html = generate_footer_html()
+    back_to_top_html = generate_back_to_top_html()
+    overall = recap_data["overall"]
+    activity_filter_html = ""
+    if active_activities:
+        activity_filter_html = f"""<div class="year-recap-activity-filter">
+          <label class="year-recap-filter-label" for="year-recap-activity-filter">Prikaži aktivnost:</label>
+          <select id="year-recap-activity-filter">
+            <option value="">Vse aktivnosti</option>
+            {activity_options}
+          </select>
+        </div>
+        <script>
+          (function () {{
+            const filter = document.getElementById("year-recap-activity-filter");
+            if (!filter) return;
+            filter.addEventListener("change", function () {{
+              document.querySelectorAll(".year-recap-activity").forEach(function (section) {{
+                section.hidden = Boolean(filter.value && section.dataset.activity !== filter.value);
+              }});
+            }});
+          }})();
+        </script>"""
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="google-site-verification" content="{SITE_VERIFICATION}" />
+  <meta name="description" content="Povzetek aktivnosti, poti, vrhov in fotografij za leto {year}." />
+  <meta name="author" content="{BLOG_AUTHOR}" />
+  <meta property="og:title" content="Povzetek leta {year}" />
+  <meta property="og:description" content="Povzetek aktivnosti, poti, vrhov in fotografij za leto {year}." />
+  <meta property="og:image" content="{DEFAULT_OG_IMAGE}" />
+  <meta property="og:url" content="{page_url}" />
+  <meta property="og:type" content="website" />
+  <title>Povzetek leta {year} | {BLOG_TITLE}</title>
+  <link rel="canonical" href="{page_url}" />
+  <link rel="icon" href="{BASE_SITE_URL}/photos/favicon.ico" type="image/x-icon">
+  <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@300;700&family=Open+Sans&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/Main.css">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MySlideshowScript.css">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MyPeakListScript.css">
+  <link rel="stylesheet" href="{BASE_SITE_URL}/{ASSETS}/MyYearRecapScript.css">
+</head>
+<body data-year-recap data-year-recap-year="{year}">
+  <script>var postTitle = {json.dumps(f"Povzetek leta {year}", ensure_ascii=False)};</script>
+  <script>window.yearRecapPeakListData = {peak_list_data_json};</script>
+  <div data-auth-required-content hidden>
+  <div class="page-wrapper">
+    <header class="top-header">{header_html}</header>
+    <div class="main-layout">
+      {sidebar_html}
+      <div class="content-wrapper">
+        {searchbox_html}
+        <h1>Povzetek leta {year}</h1>
+        <p><a href="{BASE_SITE_URL}/posts/{year}/">Nazaj na objave iz leta {year}</a></p>
+        <section class="year-recap-summary">
+          <h2>Aktivnosti</h2>
+          <p>{overall["post_count"]} različnih objav</p>
+          <div class="year-recap-stats">{render_metrics(overall)}</div>
+          <h3>Izbrane fotografije</h3>
+          {overall_player_config}
+        </section>
+        <p class="year-recap-note">Seštevki so izračunani ločeno za vsako kategorijo. Objava z več izbranimi kategorijami je vključena v vsako ustrezno skupino, v skupnem seštevku pa samo enkrat. Upoštevane so samo razpoložljive vrednosti iz sledi GPX.</p>
+        <p class="year-recap-note">Spletna stran zajema veliko aktivnosti, vendar še vedno ne vseh. Nekatere še čakajo na objavo, druge pa so preveč običajne oziroma ponavljajoče se, da bi jih bilo smiselno objaviti.</p>
+        {activity_filter_html}
+        <div class="year-recap-activities">{"".join(activity_sections)}</div>
+        <section class="year-recap-peaks">
+          <h2>Obiskani vrhovi ({len(recap_data['peaks'])})</h2>
+          {peak_player_config}
+          <div id="loadingMessage">Nalaganje ...</div>
+          <div id="mountainContainer"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+  {back_to_top_html}
+  {footer_html}
+  </div>
+  <div id="authOverlay" class="page-auth-overlay" style="display:flex;"
+    role="dialog" aria-modal="true" aria-labelledby="pageAuthTitle">
+    <div class="auth-box">
+      <h2 id="pageAuthTitle">Za ogled povzetka leta je potrebna prijava</h2>
+      <p>Za ogled povzetka leta se prosimo prijavite z eno od spodnjih možnosti:</p>
+      <button id="googleLoginBtn" type="button">Prijava z Google</button>
+      <button id="githubLoginBtn" type="button">Prijava z GitHub</button>
+    </div>
+  </div>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js" defer></script>
+  {TRANSLATE_HEAD}
+  <script src="{BASE_SITE_URL}/{ASSETS}/SiteConfig.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/Main.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/MyFiltersScriptModule.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/MySlideshowScriptModule.js" defer></script>
+  <script src="{BASE_SITE_URL}/{ASSETS}/MyPeakListScriptModule.js" defer></script>
+</body>
+</html>"""
+
+    key = f"archive/year_recap/{year}"
+    page_hash = compute_hash(html_content)
+    if should_rebuild(cache, key, page_hash):
+        with open(output_path, "w", encoding="utf-8") as output_file:
+            output_file.write(html_content)
+        print(f"Generated yearly recap page: {output_path}")
+        cache[key] = page_hash
+    else:
+        print(f"Skipped yearly recap page: {output_path}")
+
+    return (
+        f'<p class="year-recap-archive-link"><a href="{page_url}">'
+        f'Prikaz povzetka leta {year}</a></p>'
+    )
+
 def generate_archive_pages(entries):
     cache = load_build_cache()
     """
@@ -2174,6 +2754,8 @@ def generate_archive_pages(entries):
         year_posts_html = ""
         for i, post_info in enumerate(year_posts):
             year_posts_html += render_post_html(post_info["entry"], i, entries_per_page, slugify, post_info["post_id"])
+
+        year_recap_link_html = generate_year_recap_page(year, year_posts, cache)
 
         # --- Schema.org structured data (JSON-LD)
         schema_jsonld = f"""<script type="application/ld+json">
@@ -2244,6 +2826,7 @@ def generate_archive_pages(entries):
       <div class="content-wrapper">
         {searchbox_html}
         <h1>Prikaz objav, dodanih na: {year}</h1>
+        {year_recap_link_html}
         <div class="blog-posts hfeed container">
           {year_posts_html}
         </div>

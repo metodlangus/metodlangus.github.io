@@ -23,10 +23,12 @@ const PeakListModule = (() => {
         WindowBaseUrl: '',
         isRelive: false,
         isBlogger: false,
-        isActivityList: false
+        isActivityList: false,
+        isYearRecap: false,
+        yearRecapData: null
     };
 
-    let WindowBaseUrl, isRelive, isBlogger, isActivityList;
+    let WindowBaseUrl, isRelive, isBlogger, isActivityList, isYearRecap;
     let activeView = 'grouped';
     let allPeaks = [];
     let allHikes = [];
@@ -331,7 +333,7 @@ const PeakListModule = (() => {
             button.type = 'button';
             button.dataset.view = viewKey;
 
-            if (['time', 'distance', 'gain'].includes(viewKey)) {
+            if (!isYearRecap && ['time', 'distance', 'gain'].includes(viewKey)) {
                 button.dataset.privilegedView = 'true';
                 button.style.display = 'none';
             }
@@ -384,6 +386,7 @@ const PeakListModule = (() => {
     }
 
     function updateHikeSortControlsVisibility(user) {
+        if (isYearRecap) return;
         const show = hasPrivilegedAccess(user);
 
         document.querySelectorAll('.peak-list-view-btn[data-privileged-view="true"]').forEach(button => {
@@ -750,6 +753,19 @@ const PeakListModule = (() => {
 
             allPeaks = [];
             allHikes = [];
+            if (isYearRecap) {
+                if (!config.yearRecapData ||
+                    !Array.isArray(config.yearRecapData.peaks) ||
+                    !Array.isArray(config.yearRecapData.hikes)) {
+                    throw new TypeError('Year recap peak-list data is missing or invalid.');
+                }
+                allPeaks = config.yearRecapData.peaks;
+                allHikes = config.yearRecapData.hikes;
+                renderCurrentView(allPeaks);
+                loadingMessage.style.display = 'none';
+                mountainContainer.style.display = 'block';
+                return;
+            }
             trackStatsByFilename = await loadTrackStats();
 
             while (hasMoreEntries) {
@@ -883,6 +899,7 @@ const PeakListModule = (() => {
         isRelive = config.isRelive;
         isBlogger = config.isBlogger;
         isActivityList = config.isActivityList;
+        isYearRecap = config.isYearRecap;
 
         if (isRelive && activeView === 'grouped') {
             activeView = 'time';

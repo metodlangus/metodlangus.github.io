@@ -105,7 +105,9 @@ document.addEventListener('DOMContentLoaded', () => {
     runIfDefined(window.PeakListModule, () => {
         PeakListModule.init({
             WindowBaseUrl: WindowBaseUrl,
-            isRelive: isRelive
+            isRelive: isRelive,
+            isYearRecap: Boolean(window.yearRecapPeakListData),
+            yearRecapData: window.yearRecapPeakListData
         }); 
     });
 
@@ -195,8 +197,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Slideshow filters
     runIfDefined(window.FilterSlideshowModule, () => {
+        const isYearRecapPage = document.body.hasAttribute('data-year-recap');
+        const recapYear = document.body.dataset.yearRecapYear;
         FilterSlideshowModule.init({
-            initPhotos: initPhotos,
+            initPhotos: isYearRecapPage ? 0 : initPhotos,
+            photosStorageKey: isYearRecapPage
+                ? `yearRecapPhotosSliderValue-${recapYear}`
+                : 'photosSliderValue',
             isRelive: isRelive
         });
     });

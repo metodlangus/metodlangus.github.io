@@ -135,6 +135,22 @@
 
     // Array to hold all slideshows data
     let slideshows = [];
+    const yearRecapFeedRequests = new Map();
+    function fetchYearRecapFeed(feedUrl) {
+        if (!yearRecapFeedRequests.has(feedUrl)) {
+            const request = fetch(feedUrl).then(response => {
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status} while loading ${feedUrl}`);
+                }
+                return response.json();
+            }).catch(error => {
+                yearRecapFeedRequests.delete(feedUrl);
+                throw error;
+            });
+            yearRecapFeedRequests.set(feedUrl, request);
+        }
+        return yearRecapFeedRequests.get(feedUrl);
+    }
 
     // DOM Element Arrays
     const mySlideshowContainer = [];
@@ -1772,6 +1788,8 @@
      */
     function insertSlideshowContainer(slideshowTitle, coverPhoto, index) {
         console.log(`Inserting slideshow container for index ${index}: Title=${slideshowTitle}, Cover Photo=${coverPhoto}`);
+        const recapConfig = window[`yearRecapSlideshowConfig${index}`];
+        const slideshowDisplayTitle = recapConfig?.displayTitle || postTitle;
 
         // Does this post have a GPX track?
         const hasTrack = typeof window[`gpxURL${index}`] !== 'undefined' && window[`gpxURL${index}`];
@@ -1836,7 +1854,7 @@
                         <div class="cover-photo-container" id="coverPhotoContainer-${index}">
                             <img alt="Cover Photo" src="${coverPhoto}" id="coverPhotoElement-${index}" />
                             <div class="photo-overlay" id="photoOverlay-${index}">
-                                <span class="my-title">${postTitle}</span>
+                                <span class="my-title">${slideshowDisplayTitle}</span>
                             </div>
                         </div>
 
@@ -2268,6 +2286,7 @@
 
     function fetchData(index) {
         var feedUrl;
+        const recapConfig = window[`yearRecapSlideshowConfig${index}`];
         if (isBlogger) {
             if (slideshowTitles[index]==="All pictures") feedUrl=`${WindowBaseUrl}feeds/posts/default?start-index=${slideshows[index].startIndex}&max-results=${slideshows[index].maxResults}&alt=json`;
             else if (slideshowTitles[index]==="Make post slideshow"||slideshowTitles[index]==="Make trip slideshow") feedUrl=`${WindowBaseUrl}/feeds/posts/default/${postId}?alt=json`;
@@ -2277,26 +2296,50 @@
             else if (slideshowTitles[index]==="Make post slideshow"||slideshowTitles[index]==="Make trip slideshow") feedUrl=`${WindowBaseUrl}/data/posts/${postId}.json`;
             else feedUrl=`${WindowBaseUrl}/data/posts/${encodeURIComponent(slideshowTitles[index])}.json`;
         }
-        fetch(feedUrl).then(response=>response.json()).then(async (data)=>{
+        const feedRequest = recapConfig
+            ? fetchYearRecapFeed(feedUrl)
+            : fetch(feedUrl).then(response=>response.json());
+        feedRequest.then(async (data)=>{
             let entries=data.entry;
             if (slideshowTitles[index]!=="Make post slideshow"&&slideshowTitles[index]!=="Make trip slideshow") entries=data.feed.entry;
             if (entries&&!Array.isArray(entries)) entries=[entries];
             if (slideshowTitles[index]==="All pictures") {
                 setSlideshowQuality(index);
                 if (!entries||entries.length===0) { console.log('Fetched all',slideshows[index].imageBuffer.length,'images from blog'); finalizeAllPicturesSlideshow(index); return; }
-                const startDate=localStorage.getItem('startDateRange'); const endDate=localStorage.getItem('endDateRange');
-                const selectedLabels=JSON.parse(localStorage.getItem('selectedLabels')||'{}');
-                if (entries&&(startDate||endDate||Object.keys(selectedLabels).length>0)) {
+                if (recapConfig) {
                     entries=entries.filter(entry=>{
                         const entryDate=new Date(entry.published?.$t||entry.published);
-                        if (startDate&&entryDate<new Date(startDate)) return false;
-                        if (endDate&&entryDate>new Date(endDate)) return false;
-                        if (Object.keys(selectedLabels).length>0) {
-                            const entryLabels=(entry.category||[]).map(cat=>cat.term.replace(/^\d+\.\s*/,''));
-                            for (const group in selectedLabels) { const groupLabels=selectedLabels[group]; if (!groupLabels.some(label=>entryLabels.includes(label))) return false; }
+                        const recapStart = new Date(recapConfig.startDate);
+                        const recapEnd = new Date(recapConfig.endDateExclusive);
+                        if (!Number.isFinite(entryDate.getTime()) ||
+                            entryDate < recapStart ||
+                            entryDate >= recapEnd) return false;
+                        const requiredActivityLabels = recapConfig.activityLabels
+                            ? recapConfig.activityLabels.map(label => label.trim().toLocaleLowerCase())
+                            : recapConfig.activityLabel
+                                ? [recapConfig.activityLabel.trim().toLocaleLowerCase()]
+                                : [];
+                        if (requiredActivityLabels.length > 0) {
+                            const entryLabels=(entry.category||[]).map(cat=>cat.term.replace(/^\d+\.\s*/,'').trim().toLocaleLowerCase());
+                            if (!requiredActivityLabels.some(label => entryLabels.includes(label))) return false;
                         }
                         return true;
                     });
+                } else {
+                    const startDate=localStorage.getItem('startDateRange'); const endDate=localStorage.getItem('endDateRange');
+                    const selectedLabels=JSON.parse(localStorage.getItem('selectedLabels')||'{}');
+                    if (startDate||endDate||Object.keys(selectedLabels).length>0) {
+                        entries=entries.filter(entry=>{
+                            const entryDate=new Date(entry.published?.$t||entry.published);
+                            if (startDate&&entryDate<new Date(startDate)) return false;
+                            if (endDate&&entryDate>new Date(endDate)) return false;
+                            if (Object.keys(selectedLabels).length>0) {
+                                const entryLabels=(entry.category||[]).map(cat=>cat.term.replace(/^\d+\.\s*/,''));
+                                for (const group in selectedLabels) { const groupLabels=selectedLabels[group]; if (!groupLabels.some(label=>entryLabels.includes(label))) return false; }
+                            }
+                            return true;
+                        });
+                    }
                 }
             }
             setSlideshowQuality(index);
@@ -2348,18 +2391,28 @@
                 if (isBlogger) { slideshows[index].startIndex+=slideshows[index].maxResults; fetchData(index); }
                 else finalizeAllPicturesSlideshow(index);
             }
+        }).catch(error => {
+            console.error(`Failed to load slideshow data for index ${index}:`, error);
         }).catch(error=>{ console.error('Error fetching data:',error); console.error('Error: Possible typo in the post title. Please check for any mistakes.'); const wrapperDiv=document.getElementById(`slideShow-${index}`); if(wrapperDiv) wrapperDiv.style.display='none'; });
     }
 
     function finalizeAllPicturesSlideshow(index) {
         const imgCount=slideshows[index].imageBuffer.length;
+        const recapConfig=window[`yearRecapSlideshowConfig${index}`];
+        if (recapConfig?.countForSettings) {
+            const counter=document.getElementById("imagesLoadedCount");
+            if (counter) counter.textContent=imgCount;
+        }
         if (imgCount===0) {
             const container=document.getElementById(`slideShow-${index}`);
             if (container) container.innerHTML=`<p style="text-align:center; font-size:18px; padding:20px;">Ni slik za izbrane filtre</p>`;
             console.warn("No images to display for selected filters"); return false;
         }
         console.log("Fetched",imgCount,"images for All pictures");
-        const counter=document.getElementById("imagesLoadedCount"); if(counter) counter.textContent=imgCount;
+        if (!recapConfig) {
+            const counter=document.getElementById("imagesLoadedCount");
+            if(counter) counter.textContent=imgCount;
+        }
         slideshows[index].shuffledImages=shuffleArray(slideshows[index].imageBuffer.slice(), index);
         buildSlides(index);
     }
@@ -2367,7 +2420,9 @@
     function getPostIdFromAnchor() { const anchor=document.querySelector('a[name]'); if(anchor) return anchor.getAttribute('name'); return null; }
 
     function shuffleArray(array, index) {
-        const randomizeImages=localStorage.getItem('randomizeImages')!==null?localStorage.getItem('randomizeImages')==='true':true;
+        const isYearRecap=Boolean(window[`yearRecapSlideshowConfig${index}`]);
+        const savedRandomizeSetting=localStorage.getItem('randomizeImages');
+        const randomizeImages=savedRandomizeSetting===null||savedRandomizeSetting==='true';
         const randomizeSlideshow=window[`randomizeImages${index}`];
         if (slideshowTitles[index]==="All pictures") {
             if (randomizeImages) { for(let i=array.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[array[i],array[j]]=[array[j],array[i]];} }
@@ -2493,23 +2548,72 @@
         const containerWidth=slideshowContainer[index].offsetWidth; const containerHeight=slideshowContainer[index].offsetHeight;
         const containerSize=Math.max(containerWidth,containerHeight);
         const selectedImages=new Map();
-        for (let i=1; i<images.length; i++) {
-            const PhotosRange=localStorage.getItem('photosSliderValue')||initPhotos;
-            let dataSkip=images[i].getAttribute('data-skip');
-            if (dataSkip==="NA"||dataSkip===null||dataSkip===undefined) dataSkip="3";
-            dataSkip=dataSkip.replace(/best/g,"0").replace(/cover/g,"-1").replace(/peak/g,"-2");
-            const dataSkipValues=dataSkip.split(";");
-            const isWithinRange=dataSkipValues.some(value=>{ if(!isNaN(value)){const n=parseFloat(value);if(n===-2)return false;return n<=PhotosRange;}return false;});
-            if (isWithinRange) {
-                let imgSrc=images[i].getAttribute('src').replace(/\/s\d+(-rw)?\/|\/w\d+-h\d+\//,`/s${containerSize}-rw/`);
-                const caption=captions[i]||'';
-                const imageData={src:imgSrc,caption,title:postTitle,date:postDate};
-                if (sourcePostId) {
-                    imageData.postId=sourcePostId;
-                    imageData.imageBlock=getPostImageBlockMarkup(images[i]);
-                    selectedImages.set(images[i],imageData);
+        const recapConfig = window[`yearRecapSlideshowConfig${index}`];
+        if (recapConfig) {
+            const savedPhotoRange = localStorage.getItem(`yearRecapPhotosSliderValue-${recapConfig.year}`);
+            const photoRange = Number.parseInt(
+                savedPhotoRange === null ? '0' : savedPhotoRange,
+                10
+            );
+            const validPhotoRange = Number.isFinite(photoRange) ? photoRange : 0;
+            let matchingIndexes = [];
+            for (let i=0; i<images.length; i++) {
+                const dataSkip = images[i].getAttribute('data-skip') || '';
+                const tags = dataSkip.split(';').map(tag=>tag.trim().toLocaleLowerCase()).filter(Boolean);
+                if (recapConfig.photoTag) {
+                    if (tags.includes(recapConfig.photoTag.toLocaleLowerCase())) matchingIndexes.push(i);
+                } else {
+                    if (tags.includes('cover')) continue;
+                    const values = dataSkip || '3';
+                    const isWithinRange = values.replace(/best/g,'0').replace(/cover/g,'-1').replace(/peak/g,'-2')
+                        .split(';')
+                        .some(value=>{
+                            if (!isNaN(value)) {
+                                const n=parseFloat(value);
+                                return n !== -2 && n <= validPhotoRange;
+                            }
+                            return false;
+                        });
+                    if (isWithinRange) matchingIndexes.push(i);
                 }
+            }
+            if (!recapConfig.photoTag && matchingIndexes.length===0 && images.length>0) {
+                const coverIndex = [...images].findIndex(image =>
+                    (image.getAttribute('data-skip') || '').split(';')
+                        .some(tag=>tag.trim().toLocaleLowerCase()==='cover')
+                );
+                matchingIndexes.push(coverIndex>=0 ? coverIndex : 0);
+            }
+            for (const i of matchingIndexes) {
+                const imgSrc=images[i].getAttribute('src');
+                if (!imgSrc) continue;
+                const imageData={
+                    src:imgSrc.replace(/\/s\d+(-rw)?\/|\/w\d+-h\d+\//,`/s${containerSize}-rw/`),
+                    caption:captions[i]||'',
+                    title:postTitle,
+                    date:postDate
+                };
                 slideshows[index].imageBuffer.push(imageData);
+            }
+        } else {
+            for (let i=1; i<images.length; i++) {
+                const PhotosRange=localStorage.getItem('photosSliderValue')||initPhotos;
+                let dataSkip=images[i].getAttribute('data-skip');
+                if (dataSkip==="NA"||dataSkip===null||dataSkip===undefined) dataSkip="3";
+                dataSkip=dataSkip.replace(/best/g,"0").replace(/cover/g,"-1").replace(/peak/g,"-2");
+                const dataSkipValues=dataSkip.split(";");
+                const isWithinRange=dataSkipValues.some(value=>{ if(!isNaN(value)){const n=parseFloat(value);if(n===-2)return false;return n<=PhotosRange;}return false;});
+                if (isWithinRange) {
+                    let imgSrc=images[i].getAttribute('src').replace(/\/s\d+(-rw)?\/|\/w\d+-h\d+\//,`/s${containerSize}-rw/`);
+                    const caption=captions[i]||'';
+                    const imageData={src:imgSrc,caption,title:postTitle,date:postDate};
+                    if (sourcePostId) {
+                        imageData.postId=sourcePostId;
+                        imageData.imageBlock=getPostImageBlockMarkup(images[i]);
+                        selectedImages.set(images[i],imageData);
+                    }
+                    slideshows[index].imageBuffer.push(imageData);
+                }
             }
         }
 

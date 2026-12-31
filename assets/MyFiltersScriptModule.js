@@ -2,6 +2,7 @@ const FilterSlideshowModule = (() => {
 
     let config = {
         initPhotos: 1,
+        photosStorageKey: 'photosSliderValue',
         isRelive: false
     };
 
@@ -213,7 +214,7 @@ function initializePersistentSlider(sliderId, valueDisplayId, storageKey) {
         initPhotos = config.initPhotos;
         isRelive = config.isRelive;
 
-        initializePersistentSlider('photosSliderElement', 'photosValueElement', 'photosSliderValue');
+        initializePersistentSlider('photosSliderElement', 'photosValueElement', config.photosStorageKey);
         initializePersistentToggle('toggleRandomButton', 'randomizeImages');
         initializePersistentDateRange('startDateInput', 'endDateInput', 'startDateRange', 'endDateRange');
         restoreCollapseState();

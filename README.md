@@ -23,6 +23,7 @@ A custom-built static website for documenting mountain hiking adventures with in
 - **Autoplay Slideshows** - Per-post slideshows for hands-free browsing of each adventure
 - **Track Player** - Integrated GPS track player in per-post slideshows, displaying the hiking route alongside photos (available for single activities)
 - **Popular Posts** - Algorithmically highlighted content based on engagement metrics
+- **Yearly Recaps** - Automatically generated activity totals by category and peak lists, with the existing photo player per populated activity and for peak-tagged photos; a recap-wide photo-range slider controls activity photos (best-only by default) and does not affect peak photos
 
 ### Content & Navigation
 - **Search System** - Full-text search across all blog posts and photo metadata
