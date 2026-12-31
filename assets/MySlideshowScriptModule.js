@@ -2561,7 +2561,7 @@
                 const dataSkip = images[i].getAttribute('data-skip') || '';
                 const tags = dataSkip.split(';').map(tag=>tag.trim().toLocaleLowerCase()).filter(Boolean);
                 if (recapConfig.photoTag) {
-                    if (tags.includes(recapConfig.photoTag.toLocaleLowerCase())) matchingIndexes.push(i);
+                    if (!tags.includes('cover') && tags.includes(recapConfig.photoTag.toLocaleLowerCase())) matchingIndexes.push(i);
                 } else {
                     if (tags.includes('cover')) continue;
                     const values = dataSkip || '3';
