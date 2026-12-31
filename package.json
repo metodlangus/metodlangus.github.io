@@ -4,25 +4,15 @@
     "description": "",
     "main": "fetch-images.js",
     "scripts": {
-        "start": "node fetch-images.js",
-        "postinstall": "patch-package"
+        "start": "node fetch-images.js"
     },
     "dependencies": {
-        "cheerio": "^1.0.0-rc.12",
+        "htmlparser2": "^12.0.0",
         "node-fetch": "^2.6.7"
     },
     "author": "",
     "license": "ISC",
     "devDependencies": {
-        "esbuild": "^0.28.2",
-        "patch-package": "^8.0.1"
-    },
-    "overrides": {
-        "parse5": "8.1.1",
-        "parse5-htmlparser2-tree-adapter": "8.0.2",
-        "parse5-parser-stream": "8.1.1",
-        "domutils": "4.1.2",
-        "htmlparser2": "12.0.0",
-        "css-what": "8.1.0"
+        "esbuild": "^0.28.2"
     }
 }

@@ -30,7 +30,7 @@ jobs:
 
       - name: Install Node.js dependencies
         working-directory: ${{ github.workspace }}
-        run: npm install
+        run: npm ci
 
       - name: Configure Git
         run: |

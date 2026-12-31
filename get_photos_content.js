@@ -1,6 +1,6 @@
-const cheerio = require('cheerio');
 const fs = require('fs');
 const path = require('path');
+const extractImages = require('./extract_images');
 
 let imageDetailsBuffer = []; // Array to store image details
 
@@ -21,19 +21,17 @@ function fetchData() {
         const postTitle = entry.title.$t;
         const content = entry.content.$t;
         const postUrl = entry.link.find(link => link.rel === 'alternate')?.href?.replace(/^.*?\/posts/, '');
-        const $ = cheerio.load(content);
-        const images = $('img');
+        const images = extractImages(content);
 
-            images.each((i, img) => {
-                let imgSrc = $(img).attr('src');
-                if (imgSrc && imgSrc.startsWith('data:image/svg+xml')) return; // Skip SVG images encoded as text
-                imgSrc = imgSrc.replace(/\/s\d+\/|\/w\d+-h\d+\//, '/s400/'); // Resize images for uniformity
-                const imageName = imgSrc.split('/').pop(); // Extract the image name (filename) from the URL
-                const dataSkip = $(img).attr('data-skip') || 'NA';
-                // Push image details (filename, URL, data-skip) into the buffer
-                imageDetailsBuffer.push({ imageName, imgUrl: imgSrc, dataSkip, postTitle, postUrl });
-            });
+        images.forEach(attributes => {
+            let imgSrc = attributes.src;
+            if (!imgSrc || imgSrc.startsWith('data:image/svg+xml')) return;
+            imgSrc = imgSrc.replace(/\/s\d+\/|\/w\d+-h\d+\//, '/s400/');
+            const imageName = imgSrc.split('/').pop();
+            const dataSkip = attributes['data-skip'] || 'NA';
+            imageDetailsBuffer.push({ imageName, imgUrl: imgSrc, dataSkip, postTitle, postUrl });
         });
+    });
 
     // Once feed are loaded, process duplicates and save results
     console.log('Feed loaded. Processing duplicates...');

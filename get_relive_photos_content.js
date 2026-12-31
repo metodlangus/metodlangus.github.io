@@ -1,6 +1,6 @@
-const cheerio = require('cheerio');
 const fs = require('fs');
 const path = require('path');
+const extractImages = require('./extract_images');
 
 let imageDetailsBuffer = []; // Array to store image details
 
@@ -52,15 +52,14 @@ function fetchData() {
         const postTitle = entry.title.$t;
         const content = entry.content.$t;
         const postUrl = entry.link.find(link => link.rel === 'alternate')?.href?.replace(/^.*?\/posts/, '');
-        const $ = cheerio.load(content);
-        const images = $('img');
+        const images = extractImages(content);
 
-        images.each((i, img) => {
-            let imgSrc = $(img).attr('src');
+        images.forEach(attributes => {
+            let imgSrc = attributes.src;
             if (!imgSrc || imgSrc.startsWith('data:image/svg+xml')) return; // Skip SVG images encoded as text
             imgSrc = imgSrc.replace(/\/s\d+\/|\/w\d+-h\d+\//, '/s400/'); // Uniform size
             const imageName = normalizeFilename(imgSrc); // Normalize filename
-            const dataSkip = $(img).attr('data-skip') || 'NA';
+            const dataSkip = attributes['data-skip'] || 'NA';
             // Push image details (filename, URL, data-skip) into the buffer
             imageDetailsBuffer.push({ imageName, imgUrl: imgSrc, dataSkip, postTitle, postUrl });
         });
