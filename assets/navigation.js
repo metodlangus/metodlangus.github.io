@@ -50,7 +50,7 @@ document.addEventListener("DOMContentLoaded", function() {
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/korkonosi/'>Korkonoši</a></li>
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/korzisko-gorovje/'>Korziško gorovje</a></li>
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/kotijske-alpe/'>Kotijske Alpe</a></li>
-<li><a class='label-name' href='https://metodlangus.github.io/search/labels/kriske-alpe/'>Kriške Alpe</a></li>
+<li><a class='label-name' href='https://metodlangus.github.io/search/labels/krske-alpe/'>Krške Alpe</a></li>
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/labotniske-alpe/'>Labotniške Alpe</a></li>
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/luziske-gore/'>Lužiške gore</a></li>
 <li><a class='label-name' href='https://metodlangus.github.io/search/labels/matra/'>Mátra</a></li>

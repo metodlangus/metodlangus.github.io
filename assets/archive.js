@@ -4,10 +4,12 @@ document.addEventListener("DOMContentLoaded", function() {
   document.getElementById("archive-placeholder").innerHTML = `<aside class="sidebar-archive">
   <h2>Arhiv</h2>
   <details open>
-    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(114)</span></summary>
+    <summary><a href="https://metodlangus.github.io/posts/2026/">2026</a>&nbsp;<span class="post-count" dir="ltr">(116)</span></summary>
     <details class="month-group">
-      <summary><a href="https://metodlangus.github.io/posts/2026/12/">december 2026</a>&nbsp;<span class="post-count" dir="ltr">(4)</span></summary>
+      <summary><a href="https://metodlangus.github.io/posts/2026/12/">december 2026</a>&nbsp;<span class="post-count" dir="ltr">(6)</span></summary>
       <ul>
+        <li><a href="https://metodlangus.github.io/posts/2026/12/wintertalernock-2394-m/">Wintertalernock (2394 m)</a></li>
+        <li><a href="https://metodlangus.github.io/posts/2026/12/peitlernock-2244-m-barenaunock-2292-m/">Peitlernock (2244 m), Bärenaunock (2292 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/popoldanski-skok-na-storzic-2132-m/">Popoldanski skok na Storžič (2132 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/begunjscica-2060-m-srednji-vrh-1796-m/">Begunjščica (2060 m), Srednji vrh (1796 m)</a></li>
         <li><a href="https://metodlangus.github.io/posts/2026/12/sentanski-vrh-1635-m/">Šentanski vrh (1635 m)</a></li>
